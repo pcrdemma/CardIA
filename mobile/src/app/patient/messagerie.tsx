@@ -14,6 +14,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const CLE_CONVERSATIONS = "conversationsPatient";
+const CLE_CONVERSATIONS_SUPPRIMEES = "conversationsPatientSupprimees";
 
 type Message = {
   id: string;
@@ -111,6 +112,9 @@ function creerConversationsInitiales(): Conversation[] {
 
 export default function MessagerieScreen() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationsSupprimees, setConversationsSupprimees] = useState<
+    Conversation[]
+  >([]);
   const [donneesChargees, setDonneesChargees] = useState(false);
   const [medecinSelectionneId, setMedecinSelectionneId] = useState<
     string | null
@@ -121,22 +125,38 @@ export default function MessagerieScreen() {
   useEffect(() => {
     const chargerConversations = async () => {
       try {
-        const sauvegarde = await AsyncStorage.getItem(CLE_CONVERSATIONS);
+        const [sauvegarde, sauvegardeCorbeille] = await Promise.all([
+          AsyncStorage.getItem(CLE_CONVERSATIONS),
+          AsyncStorage.getItem(CLE_CONVERSATIONS_SUPPRIMEES),
+        ]);
 
         if (sauvegarde) {
           const donnees: unknown = JSON.parse(sauvegarde);
 
-          if (Array.isArray(donnees)) {
-            setConversations(donnees as Conversation[]);
-          } else {
-            setConversations(creerConversationsInitiales());
-          }
+          setConversations(
+            Array.isArray(donnees)
+              ? (donnees as Conversation[])
+              : creerConversationsInitiales()
+          );
         } else {
           setConversations(creerConversationsInitiales());
+        }
+
+        if (sauvegardeCorbeille) {
+          const donneesCorbeille: unknown = JSON.parse(sauvegardeCorbeille);
+
+          setConversationsSupprimees(
+            Array.isArray(donneesCorbeille)
+              ? (donneesCorbeille as Conversation[])
+              : []
+          );
+        } else {
+          setConversationsSupprimees([]);
         }
       } catch (error) {
         console.error("Erreur de chargement des conversations :", error);
         setConversations(creerConversationsInitiales());
+        setConversationsSupprimees([]);
       } finally {
         setDonneesChargees(true);
       }
@@ -148,13 +168,19 @@ export default function MessagerieScreen() {
   useEffect(() => {
     if (!donneesChargees) return;
 
-    AsyncStorage.setItem(
-      CLE_CONVERSATIONS,
-      JSON.stringify(conversations)
-    ).catch((error) => {
+    Promise.all([
+      AsyncStorage.setItem(
+        CLE_CONVERSATIONS,
+        JSON.stringify(conversations)
+      ),
+      AsyncStorage.setItem(
+        CLE_CONVERSATIONS_SUPPRIMEES,
+        JSON.stringify(conversationsSupprimees)
+      ),
+    ]).catch((error) => {
       console.error("Erreur de sauvegarde des conversations :", error);
     });
-  }, [conversations, donneesChargees]);
+  }, [conversations, conversationsSupprimees, donneesChargees]);
 
   const medecinSelectionne = conversations.find(
     (conversation) => conversation.id === medecinSelectionneId
@@ -164,6 +190,12 @@ export default function MessagerieScreen() {
 
   const medecinsFiltres = MEDECINS.filter((medecin) =>
     `${medecin.nom} ${medecin.specialite}`.toLowerCase().includes(terme)
+  );
+
+  const conversationsFiltrees = conversations.filter((conversation) =>
+    `${conversation.nom} ${conversation.specialite}`
+      .toLowerCase()
+      .includes(terme)
   );
 
   const ouvrirConversation = (medecin: Medecin) => {
@@ -188,8 +220,8 @@ export default function MessagerieScreen() {
 
   const supprimerConversation = (conversation: Conversation) => {
     Alert.alert(
-      "Supprimer la conversation",
-      `Voulez-vous supprimer la conversation avec ${conversation.nom} ?`,
+      "Mettre dans la corbeille",
+      `La conversation avec ${conversation.nom} pourra être restaurée plus tard.`,
       [
         { text: "Annuler", style: "cancel" },
         {
@@ -200,12 +232,30 @@ export default function MessagerieScreen() {
               liste.filter((item) => item.id !== conversation.id)
             );
 
+            setConversationsSupprimees((liste) => {
+              const sansDoublon = liste.filter(
+                (item) => item.id !== conversation.id
+              );
+              return [...sansDoublon, conversation];
+            });
+
             if (medecinSelectionneId === conversation.id) {
               setMedecinSelectionneId(null);
             }
           },
         },
       ]
+    );
+  };
+
+  const restaurerConversation = (conversation: Conversation) => {
+    setConversations((liste) => {
+      const existeDeja = liste.some((item) => item.id === conversation.id);
+      return existeDeja ? liste : [...liste, conversation];
+    });
+
+    setConversationsSupprimees((liste) =>
+      liste.filter((item) => item.id !== conversation.id)
     );
   };
 
@@ -414,13 +464,12 @@ export default function MessagerieScreen() {
 
             <Text style={styles.sectionTitle}>Mes conversations</Text>
 
-            {conversations
-              .filter((conversation) =>
-                `${conversation.nom} ${conversation.specialite}`
-                  .toLowerCase()
-                  .includes(terme)
-              )
-              .map((conversation) => {
+            {conversationsFiltrees.length === 0 ? (
+              <Text style={styles.emptyMessage}>
+                Aucune conversation pour le moment.
+              </Text>
+            ) : (
+              conversationsFiltrees.map((conversation) => {
                 const dernierMessage =
                   conversation.messages[conversation.messages.length - 1];
 
@@ -467,7 +516,45 @@ export default function MessagerieScreen() {
                     </TouchableOpacity>
                   </View>
                 );
-              })}
+              })
+            )}
+
+            <Text style={styles.sectionTitle}>Conversations supprimées</Text>
+
+            {conversationsSupprimees.length === 0 ? (
+              <Text style={styles.emptyMessage}>
+                Aucune conversation dans la corbeille.
+              </Text>
+            ) : (
+              conversationsSupprimees.map((conversation) => (
+                <View
+                  key={`deleted-${conversation.id}`}
+                  style={styles.doctorCard}
+                >
+                  <View style={styles.avatar}>
+                    <Text style={styles.avatarText}>{conversation.emoji}</Text>
+                  </View>
+
+                  <View style={styles.conversationInfo}>
+                    <Text style={styles.doctorName}>{conversation.nom}</Text>
+                    <Text style={styles.specialty}>
+                      {conversation.specialite}
+                    </Text>
+                    <Text style={styles.preview}>
+                      {conversation.messages.length} message(s)
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.restoreButton}
+                    onPress={() => restaurerConversation(conversation)}
+                    accessibilityLabel={`Restaurer la conversation avec ${conversation.nom}`}
+                  >
+                    <Text style={styles.restoreButtonText}>Restaurer</Text>
+                  </TouchableOpacity>
+                </View>
+              ))
+            )}
           </ScrollView>
         </View>
       )}
@@ -554,6 +641,18 @@ const styles = StyleSheet.create({
   },
   deleteButton: { padding: 8, marginLeft: 2 },
   deleteText: { fontSize: 17 },
+  restoreButton: {
+    backgroundColor: "#E7F4F4",
+    paddingVertical: 9,
+    paddingHorizontal: 11,
+    borderRadius: 9,
+    marginLeft: 8,
+  },
+  restoreButtonText: {
+    color: "#147D8C",
+    fontSize: 12,
+    fontWeight: "700",
+  },
   header: {
     padding: 16,
     backgroundColor: "#FFFFFF",

@@ -196,7 +196,7 @@ export default function ProfilScreen() {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Mes informations</Text>
 
-          <Text style={styles.infoLabel}>Nom</Text>
+          <Text style={styles.infoLabel}>Prénom et Nom</Text>
           <Text style={styles.infoValue}>
             {nom || "Non renseigné"}
           </Text>
@@ -244,7 +244,7 @@ export default function ProfilScreen() {
             <ScrollView keyboardShouldPersistTaps="handled">
               <Text style={styles.popupTitle}>Mes informations</Text>
 
-              <Text style={styles.label}>Nom</Text>
+              <Text style={styles.label}>Prénom et Nom</Text>
               <TextInput
                 style={styles.input}
                 value={nomTemp}
@@ -361,113 +361,129 @@ export default function ProfilScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: "#F4F7FA",
+    backgroundColor: "#F4F8FB",
   },
   loading: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#F4F7FA",
+    backgroundColor: "#F4F8FB",
   },
   loadingText: {
     marginTop: 12,
-    color: "#607386",
+    color: "#687786",
+    fontSize: 14,
   },
   container: {
-    padding: 20,
-    paddingBottom: 40,
+    paddingHorizontal: 22,
+    paddingTop: 16,
+    paddingBottom: 36,
   },
+
   title: {
-    fontSize: 28,
-    fontWeight: "700",
     color: "#17324D",
+    fontSize: 27,
+    fontWeight: "700",
   },
   subtitle: {
-    marginTop: 8,
-    marginBottom: 22,
-    fontSize: 15,
-    lineHeight: 22,
-    color: "#607386",
-  },
-  card: {
-    marginBottom: 16,
-    padding: 18,
-    borderRadius: 16,
-    backgroundColor: "#FFFFFF",
-  },
-  cardTitle: {
-    marginBottom: 16,
-    fontSize: 18,
-    fontWeight: "700",
-    color: "#17324D",
-  },
-  infoLabel: {
-    marginBottom: 4,
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#607386",
-  },
-  infoValue: {
-    marginBottom: 14,
-    fontSize: 16,
-    color: "#17324D",
-  },
-  infoText: {
-    marginBottom: 16,
+    color: "#687786",
     fontSize: 14,
     lineHeight: 21,
-    color: "#607386",
+    marginTop: 7,
+    marginBottom: 21,
   },
+
+  card: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 18,
+    marginBottom: 13,
+    borderWidth: 1,
+    borderColor: "#E6EDF2",
+  },
+  cardTitle: {
+    color: "#17324D",
+    fontSize: 17,
+    fontWeight: "700",
+    marginBottom: 17,
+  },
+  infoLabel: {
+    color: "#82909C",
+    fontSize: 12,
+    fontWeight: "600",
+    marginBottom: 5,
+  },
+  infoValue: {
+    color: "#17324D",
+    fontSize: 15,
+    fontWeight: "500",
+    marginBottom: 15,
+  },
+  infoText: {
+    color: "#687786",
+    fontSize: 14,
+    lineHeight: 21,
+    marginTop: -7,
+    marginBottom: 16,
+  },
+
   button: {
     minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: "#1976A5",
+    paddingHorizontal: 15,
+    borderRadius: 11,
+    backgroundColor: "#188B8B",
   },
   buttonDisabled: {
     opacity: 0.6,
   },
   buttonText: {
     color: "#FFFFFF",
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "700",
     textAlign: "center",
   },
+
   overlay: {
     flex: 1,
     justifyContent: "center",
-    padding: 20,
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    padding: 18,
+    backgroundColor: "rgba(23, 50, 77, 0.48)",
   },
   popup: {
+    width: "100%",
+    maxWidth: 440,
     maxHeight: "85%",
-    padding: 20,
-    borderRadius: 16,
+    alignSelf: "center",
+    padding: 21,
+    borderRadius: 19,
     backgroundColor: "#FFFFFF",
   },
   popupTitle: {
-    marginBottom: 20,
-    fontSize: 20,
-    fontWeight: "700",
     color: "#17324D",
+    fontSize: 21,
+    fontWeight: "700",
+    marginBottom: 19,
   },
   label: {
+    color: "#40576A",
+    fontSize: 13,
+    fontWeight: "700",
     marginBottom: 7,
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#334B60",
   },
   input: {
     minHeight: 48,
-    marginBottom: 14,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
+    marginBottom: 15,
     borderWidth: 1,
-    borderColor: "#D7E1E9",
-    borderRadius: 10,
+    borderColor: "#DCE6EC",
+    borderRadius: 11,
+    backgroundColor: "#FFFFFF",
     color: "#17324D",
+    fontSize: 14,
   },
+
   phoneRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -477,24 +493,26 @@ const styles = StyleSheet.create({
     minHeight: 48,
     justifyContent: "center",
     marginRight: 8,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     borderWidth: 1,
-    borderColor: "#D7E1E9",
-    borderRadius: 10,
+    borderColor: "#DCE6EC",
+    borderRadius: 11,
+    backgroundColor: "#FFFFFF",
   },
   phoneInput: {
     flex: 1,
     marginBottom: 0,
   },
+
   cancelButton: {
-    minHeight: 44,
+    minHeight: 43,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 8,
+    marginTop: 7,
   },
   cancelButtonText: {
-    color: "#607386",
-    fontSize: 15,
+    color: "#687786",
+    fontSize: 14,
     fontWeight: "600",
   },
 });

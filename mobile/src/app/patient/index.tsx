@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Modal,
@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Calendar } from "react-native-calendars";
+import Svg, { Circle, Line, Path } from "react-native-svg";
 import { supabase } from "../../lib/supabase";
 
 type Periode = "Matin" | "Après-midi";
@@ -75,6 +76,199 @@ const HEURES_APRES_MIDI = [
   "16:00",
   "16:30",
 ];
+
+const MIN_BPM_SIMULE = 35;
+const MAX_BPM_SIMULE = 220;
+
+function genererBpmAleatoire() {
+  const chanceExtreme = Math.random();
+
+  if (chanceExtreme < 0.15) {
+    return Math.floor(Math.random() * 16) + 35; // 35 à 50 BPM
+  }
+
+  if (chanceExtreme < 0.3) {
+    return Math.floor(Math.random() * 71) + 150; // 150 à 220 BPM
+  }
+
+  return Math.floor(Math.random() * 41) + 60; // 60 à 100 BPM
+}
+
+function obtenirEtatBpm(bpm: number) {
+  if (bpm < 50) {
+    return {
+      label: "Très bas — simulation",
+      couleur: "#FF1744",
+    };
+  }
+
+  if (bpm < 60) {
+    return {
+      label: "Bas — simulation",
+      couleur: "#FF9100",
+    };
+  }
+
+  if (bpm <= 100) {
+    return {
+      label: "Plage habituelle — simulation",
+      couleur: "#00C853",
+    };
+  }
+
+  if (bpm < 150) {
+    return {
+      label: "Élevé — simulation",
+      couleur: "#FF9100",
+    };
+  }
+
+  return {
+    label: "Très élevé — simulation",
+    couleur: "#FF1744",
+  };
+}
+
+function creerArcBpm(debutBpm: number, finBpm: number) {
+  const centreX = 150;
+  const centreY = 148;
+  const rayon = 112;
+
+  const progressionDebut =
+    (debutBpm - MIN_BPM_SIMULE) /
+    (MAX_BPM_SIMULE - MIN_BPM_SIMULE);
+
+  const progressionFin =
+    (finBpm - MIN_BPM_SIMULE) /
+    (MAX_BPM_SIMULE - MIN_BPM_SIMULE);
+
+  const angleDebut = Math.PI - progressionDebut * Math.PI;
+  const angleFin = Math.PI - progressionFin * Math.PI;
+
+  const x1 = centreX + rayon * Math.cos(angleDebut);
+  const y1 = centreY - rayon * Math.sin(angleDebut);
+  const x2 = centreX + rayon * Math.cos(angleFin);
+  const y2 = centreY - rayon * Math.sin(angleFin);
+
+  return `M ${x1} ${y1} A ${rayon} ${rayon} 0 0 1 ${x2} ${y2}`;
+}
+
+function JaugeBpm({ bpm }: { bpm: number }) {
+  const largeur = 300;
+  const hauteur = 178;
+  const centreX = largeur / 2;
+  const centreY = 148;
+  const rayon = 112;
+  const longueurAiguille = 88;
+
+  const progression = Math.max(
+    0,
+    Math.min(
+      1,
+      (bpm - MIN_BPM_SIMULE) / (MAX_BPM_SIMULE - MIN_BPM_SIMULE)
+    )
+  );
+
+  const angleDegres = 180 - progression * 180;
+  const angleRadians = (angleDegres * Math.PI) / 180;
+
+  const aiguilleX = centreX + longueurAiguille * Math.cos(angleRadians);
+  const aiguilleY = centreY - longueurAiguille * Math.sin(angleRadians);
+
+  const etat = obtenirEtatBpm(bpm);
+
+  const segments = [
+    { debut: 35, fin: 50, couleur: "#FF1744" },
+    { debut: 50, fin: 60, couleur: "#FF9100" },
+    { debut: 60, fin: 100, couleur: "#00C853" },
+    { debut: 100, fin: 150, couleur: "#FF9100" },
+    { debut: 150, fin: 220, couleur: "#FF1744" },
+  ];
+
+  return (
+    <View style={styles.gaugeContainer}>
+      <Svg
+        width="100%"
+        height={hauteur}
+        viewBox={`0 0 ${largeur} ${hauteur}`}
+      >
+        {/* Fond de la jauge */}
+        <Path
+          d={`M ${centreX - rayon} ${centreY} A ${rayon} ${rayon} 0 0 1 ${
+            centreX + rayon
+          } ${centreY}`}
+          fill="none"
+          stroke="#E9EEF2"
+          strokeWidth={18}
+          strokeLinecap="round"
+        />
+
+        {/* Segments colorés */}
+        {segments.map((segment) => (
+          <Path
+            key={`${segment.debut}-${segment.fin}`}
+            d={creerArcBpm(segment.debut, segment.fin)}
+            fill="none"
+            stroke={segment.couleur}
+            strokeWidth={18}
+            strokeLinecap="round"
+          />
+        ))}
+
+        {/* Repères sur l’arc */}
+        {[0, 0.25, 0.5, 0.75, 1].map((repere) => {
+          const angle = Math.PI - repere * Math.PI;
+          const x1 = centreX + (rayon - 15) * Math.cos(angle);
+          const y1 = centreY - (rayon - 15) * Math.sin(angle);
+          const x2 = centreX + (rayon + 1) * Math.cos(angle);
+          const y2 = centreY - (rayon + 1) * Math.sin(angle);
+
+          return (
+            <Line
+              key={repere}
+              x1={x1}
+              y1={y1}
+              x2={x2}
+              y2={y2}
+              stroke="#FFFFFF"
+              strokeWidth={3}
+              strokeLinecap="round"
+            />
+          );
+        })}
+
+        {/* Aiguille */}
+        <Line
+          x1={centreX}
+          y1={centreY}
+          x2={aiguilleX}
+          y2={aiguilleY}
+          stroke="#17324D"
+          strokeWidth={5}
+          strokeLinecap="round"
+        />
+
+        {/* Pivot central */}
+        <Circle
+          cx={centreX}
+          cy={centreY}
+          r={12}
+          fill="#FFFFFF"
+          stroke="#17324D"
+          strokeWidth={5}
+        />
+
+        <Circle cx={centreX} cy={centreY} r={4} fill={etat.couleur} />
+      </Svg>
+
+      <View style={styles.gaugeLabels}>
+        <Text style={styles.gaugeLabel}>35</Text>
+        <Text style={styles.gaugeLabel}>100</Text>
+        <Text style={styles.gaugeLabel}>220 BPM</Text>
+      </View>
+    </View>
+  );
+}
 
 function melanger<T>(liste: T[]): T[] {
   const resultat = [...liste];
@@ -154,6 +348,7 @@ export default function IndexPatientScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [step, setStep] = useState(1);
   const [nomPatient, setNomPatient] = useState("Patient");
+  const [bpm, setBpm] = useState(genererBpmAleatoire);
 
   const [typeRdv, setTypeRdv] = useState<string | null>(null);
   const [medecin, setMedecin] = useState<string | null>(null);
@@ -166,13 +361,20 @@ export default function IndexPatientScreen() {
   const [rendezVous, setRendezVous] = useState<RendezVous[]>([]);
   const [conversations, setConversations] = useState<ConversationApercu[]>([]);
 
+  useEffect(() => {
+    const intervalId = setInterval(() => {
+      setBpm(genererBpmAleatoire());
+    }, 5_000);
+
+    return () => clearInterval(intervalId);
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       let actif = true;
 
       const chargerDonnees = async () => {
         try {
-          // Charger le nom du patient depuis Supabase
           const {
             data: { user },
             error: erreurUtilisateur,
@@ -204,7 +406,6 @@ export default function IndexPatientScreen() {
             setNomPatient("Patient");
           }
 
-          // Charger les rendez-vous et les conversations depuis AsyncStorage
           const [sauvegardeRdv, sauvegardeConversations] = await Promise.all([
             AsyncStorage.getItem(CLE_RENDEZ_VOUS),
             AsyncStorage.getItem(CLE_CONVERSATIONS),
@@ -351,6 +552,8 @@ export default function IndexPatientScreen() {
   const afficherCreneaux = (periode: Periode) =>
     creneauxDisponibles.filter((creneau) => creneau.periode === periode);
 
+  const etatBpm = obtenirEtatBpm(bpm);
+
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.container}>
@@ -367,10 +570,27 @@ export default function IndexPatientScreen() {
 
         <View style={styles.heartCard}>
           <Text style={styles.cardLabel}>Rythme cardiaque</Text>
-          <Text style={styles.heartRate}>
-            72 <Text style={styles.bpm}>BPM</Text>
+
+          <View style={styles.bpmRow}>
+            <Text style={styles.heartRate}>
+              {bpm} <Text style={styles.bpm}>BPM</Text>
+            </Text>
+
+            <View
+              style={[
+                styles.bpmStatusBadge,
+                { backgroundColor: etatBpm.couleur },
+              ]}
+            >
+              <Text style={styles.bpmStatusText}>{etatBpm.label}</Text>
+            </View>
+          </View>
+
+          <JaugeBpm bpm={bpm} />
+
+          <Text style={styles.simulationNotice}>
+            Démonstration uniquement : valeur aléatoire, non mesurée.
           </Text>
-          <Text style={styles.status}>● Fréquence normale</Text>
         </View>
 
         <Text style={styles.sectionTitle}>Mon espace santé</Text>
@@ -472,19 +692,29 @@ export default function IndexPatientScreen() {
           <Text style={styles.openMessages}>Ouvrir la messagerie ›</Text>
         </TouchableOpacity>
 
-        <View style={styles.card}>
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.85}
+          onPress={() => router.push("/patient/documents")}
+        >
           <Text style={styles.cardTitle}>📄 Mes documents</Text>
           <Text style={styles.cardText}>
             Ordonnances et documents médicaux apparaîtront ici.
           </Text>
-        </View>
+          <Text style={styles.openMessages}>Ouvrir mes documents ›</Text>
+        </TouchableOpacity>
 
-        <View style={styles.card}>
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.85}
+          onPress={() => router.push("/patient/profil")}
+        >
           <Text style={styles.cardTitle}>👤 Mon profil</Text>
           <Text style={styles.cardText}>
             Consultez et modifiez vos informations personnelles.
           </Text>
-        </View>
+          <Text style={styles.openMessages}>Ouvrir mon profil ›</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       <Modal
@@ -750,9 +980,7 @@ export default function IndexPatientScreen() {
                       Date : {dateRdv ? dateLocale(dateRdv) : ""}
                     </Text>
 
-                    <Text style={styles.summaryText}>
-                      Horaire : {plageRdv}
-                    </Text>
+                    <Text style={styles.summaryText}>Horaire : {plageRdv}</Text>
                   </View>
 
                   <TouchableOpacity
@@ -805,27 +1033,66 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   heartCard: {
-    backgroundColor: "#188B8B",
+    backgroundColor: "#FFFFFF",
     borderRadius: 18,
-    padding: 22,
+    padding: 20,
     marginBottom: 24,
+    borderWidth: 1,
+    borderColor: "#E6EDF2",
   },
   cardLabel: {
-    color: "white",
-    fontSize: 15,
+    color: "#687786",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  bpmRow: {
+    marginTop: 8,
+    marginBottom: 8,
   },
   heartRate: {
-    color: "white",
-    fontSize: 42,
+    color: "#17324D",
+    fontSize: 38,
     fontWeight: "700",
-    marginVertical: 8,
   },
   bpm: {
-    fontSize: 17,
-    fontWeight: "400",
+    color: "#687786",
+    fontSize: 15,
+    fontWeight: "500",
   },
-  status: {
-    color: "#D9FFF1",
+  bpmStatusBadge: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 20,
+    marginTop: 7,
+  },
+  bpmStatusText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  gaugeContainer: {
+    width: "100%",
+    marginTop: 4,
+    alignItems: "center",
+  },
+  gaugeLabels: {
+    width: "100%",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 8,
+    marginTop: -2,
+  },
+  gaugeLabel: {
+    color: "#82909C",
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  simulationNotice: {
+    color: "#82909C",
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 13,
   },
   sectionTitle: {
     color: "#17324D",
@@ -834,10 +1101,12 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   card: {
-    backgroundColor: "white",
+    backgroundColor: "#FFFFFF",
     borderRadius: 14,
     padding: 18,
     marginBottom: 13,
+    borderWidth: 1,
+    borderColor: "#E6EDF2",
   },
   cardTitle: {
     color: "#17324D",
@@ -881,7 +1150,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   buttonText: {
-    color: "white",
+    color: "#FFFFFF",
     fontWeight: "700",
   },
   messagePreview: {
@@ -932,14 +1201,14 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.45)",
+    backgroundColor: "rgba(23, 50, 77, 0.48)",
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
   },
   modalContent: {
     width: "100%",
-    maxWidth: 400,
+    maxWidth: 420,
     maxHeight: "90%",
     backgroundColor: "#FFFFFF",
     borderRadius: 20,

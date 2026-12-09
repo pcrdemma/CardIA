@@ -548,7 +548,7 @@ export default function DossierScreen() {
           <Text style={styles.eyebrow}>ESPACE MÉDECIN</Text>
           <Text style={styles.title}>Dossiers</Text>
           <Text style={styles.subtitle}>
-            Dr. Sophie Martin · {patients.length} patient
+            {patients.length} patient
             {patients.length > 1 ? "s" : ""}
           </Text>
 
@@ -621,7 +621,7 @@ export default function DossierScreen() {
                 })}
               </View>
 
-              <Text style={styles.formLabel}>Motif du suivi cardiologique</Text>
+              <Text style={styles.formLabel}>Motif du suivi</Text>
               <TextInput
                 style={styles.formInput}
                 placeholder="Ex : Hypertension artérielle"

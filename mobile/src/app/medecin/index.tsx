@@ -1,83 +1,618 @@
-import { useRouter } from "expo-router";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useCallback, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { supabase } from "../../lib/supabase";
+import { Patient, usePatients } from "../../data/patientsStore";
+
+type RendezVousResume = {
+  patient_name: string;
+  date: string;
+  heure: string;
+  motif: string;
+};
+
+type DernierMessageResume = {
+  texte: string;
+  created_at: string;
+  sender_role: string;
+  nomPatient: string;
+};
+
+function dateLocale(): string {
+  const maintenant = new Date();
+  const annee = maintenant.getFullYear();
+  const mois = String(maintenant.getMonth() + 1).padStart(2, "0");
+  const jour = String(maintenant.getDate()).padStart(2, "0");
+
+  return `${annee}-${mois}-${jour}`;
+}
+
+function afficherDate(dateTexte: string | null | undefined): string {
+  if (!dateTexte) return "Date non renseignée";
+
+  // Pour les dates ISO YYYY-MM-DD, évite un décalage de jour lié au fuseau horaire.
+  const correspondance = dateTexte.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+
+  if (correspondance) {
+    const [, annee, mois, jour] = correspondance;
+    return new Date(
+      Number(annee),
+      Number(mois) - 1,
+      Number(jour)
+    ).toLocaleDateString("fr-FR", {
+      day: "numeric",
+      month: "long",
+    });
+  }
+
+  const date = new Date(dateTexte);
+  if (Number.isNaN(date.getTime())) return dateTexte;
+
+  return date.toLocaleDateString("fr-FR", {
+    day: "numeric",
+    month: "long",
+  });
+}
+
+function afficherDateHeure(dateTexte: string): string {
+  const date = new Date(dateTexte);
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  return date.toLocaleString("fr-FR", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function nomMedecinDepuisEmail(email: string): string {
+  const emailNormalise = email.toLowerCase();
+
+  if (emailNormalise === "drgrey@cardia.com") return "Dr Grey";
+  if (emailNormalise === "drmaboul@cardia.com") return "Dr Maboul";
+  if (emailNormalise === "drhouse@cardia.com") return "Dr House";
+
+  return "Docteur";
+}
+
+function trouverDernierPatient(patients: Patient[]): Patient | null {
+  const patientsAvecDate = patients
+    .filter((patient) => patient.derniere_consultation)
+    .sort((a, b) => {
+      const dateA = new Date(a.derniere_consultation ?? "").getTime();
+      const dateB = new Date(b.derniere_consultation ?? "").getTime();
+      return dateB - dateA;
+    });
+
+  return patientsAvecDate[0] ?? patients[0] ?? null;
+}
+
+function trouverPatientProchainRdv(patients: Patient[]): Patient | null {
+  const aujourdhui = dateLocale();
+
+  const patientsAvecRdv = patients
+    .filter((patient) => patient.prochain_rdv)
+    .sort((a, b) => {
+      const dateA = a.prochain_rdv ?? "";
+      const dateB = b.prochain_rdv ?? "";
+      return dateA.localeCompare(dateB);
+    });
+
+  return (
+    patientsAvecRdv.find((patient) => (patient.prochain_rdv ?? "") >= aujourdhui) ??
+    patientsAvecRdv[0] ??
+    null
+  );
+}
 
 export default function IndexMedecinScreen() {
   const router = useRouter();
+
+  const {
+    patients,
+    chargement: chargementPatients,
+    recharger: rechargerPatients,
+  } = usePatients();
+
+  const [nomMedecin, setNomMedecin] = useState("Docteur");
+  const [emailMedecin, setEmailMedecin] = useState("");
+  const [nombreRendezVousAujourdhui, setNombreRendezVousAujourdhui] =
+    useState(0);
+  const [prochainRendezVous, setProchainRendezVous] =
+    useState<RendezVousResume | null>(null);
+  const [dernierMessage, setDernierMessage] =
+    useState<DernierMessageResume | null>(null);
+  const [chargementAccueil, setChargementAccueil] = useState(true);
+
+  const chargerAccueil = useCallback(async () => {
+    setChargementAccueil(true);
+
+    try {
+      const { data: authData, error: authError } =
+        await supabase.auth.getUser();
+
+      if (authError || !authData.user) {
+        setNomMedecin("Docteur");
+        setEmailMedecin("");
+        setNombreRendezVousAujourdhui(0);
+        setProchainRendezVous(null);
+        setDernierMessage(null);
+        return;
+      }
+
+      const email = authData.user.email?.trim().toLowerCase() ?? "";
+      setEmailMedecin(email);
+
+      let nom = email ? nomMedecinDepuisEmail(email) : "Docteur";
+
+      const { data: profil, error: erreurProfil } = await supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("id", authData.user.id)
+        .maybeSingle();
+
+      if (erreurProfil) {
+        console.warn("Erreur de chargement du profil :", erreurProfil.message);
+      } else if (profil?.full_name?.trim()) {
+        nom = profil.full_name.trim();
+      }
+
+      setNomMedecin(nom);
+
+      if (!email) {
+        setNombreRendezVousAujourdhui(0);
+        setProchainRendezVous(null);
+        setDernierMessage(null);
+        return;
+      }
+
+      const aujourdhui = dateLocale();
+
+      // Rendez-vous du jour pour le compteur.
+      const { data: rendezVousDuJour, error: erreurCompteur } = await supabase
+        .from("rendez_vous")
+        .select("id")
+        .eq("doctor_email", email)
+        .eq("date", aujourdhui);
+
+      if (erreurCompteur) {
+        console.warn(
+          "Erreur de chargement du compteur de rendez-vous :",
+          erreurCompteur.message
+        );
+        setNombreRendezVousAujourdhui(0);
+      } else {
+        setNombreRendezVousAujourdhui(rendezVousDuJour?.length ?? 0);
+      }
+
+      // Prochain rendez-vous à venir.
+      const { data: rendezVous, error: erreurRendezVous } = await supabase
+        .from("rendez_vous")
+        .select("patient_name, date, heure, motif")
+        .eq("doctor_email", email)
+        .gte("date", aujourdhui)
+        .order("date", { ascending: true })
+        .order("heure", { ascending: true })
+        .limit(1);
+
+      if (erreurRendezVous) {
+        console.warn(
+          "Erreur de chargement du prochain rendez-vous :",
+          erreurRendezVous.message
+        );
+        setProchainRendezVous(null);
+      } else {
+        setProchainRendezVous(rendezVous?.[0] ?? null);
+      }
+
+      // Dernier message reçu ou envoyé dans les conversations de ce médecin.
+      const { data: conversations, error: erreurConversations } =
+        await supabase
+          .from("conversations")
+          .select("id, patient_id, patients(nom)")
+          .eq("doctor_id", authData.user.id);
+
+      if (erreurConversations) {
+        console.warn(
+          "Erreur de chargement des conversations :",
+          erreurConversations.message
+        );
+        setDernierMessage(null);
+      } else {
+        const lignes = conversations ?? [];
+        const idsConversations = lignes.map((conversation) => conversation.id);
+
+        if (idsConversations.length === 0) {
+          setDernierMessage(null);
+        } else {
+          const { data: messages, error: erreurMessages } = await supabase
+            .from("messages")
+            .select("conversation_id, texte, created_at, sender_role")
+            .in("conversation_id", idsConversations)
+            .order("created_at", { ascending: false })
+            .limit(1);
+
+          if (erreurMessages) {
+            console.warn(
+              "Erreur de chargement du dernier message :",
+              erreurMessages.message
+            );
+            setDernierMessage(null);
+          } else {
+            const message = messages?.[0];
+
+            if (!message) {
+              setDernierMessage(null);
+            } else {
+              const conversation = lignes.find(
+                (item) => item.id === message.conversation_id
+              );
+
+              // Le résultat de la relation peut être un objet ou un tableau selon le typage Supabase.
+              const patientLie = conversation?.patients as
+                | { nom?: string }
+                | { nom?: string }[]
+                | null;
+
+              const nomPatient = Array.isArray(patientLie)
+                ? patientLie[0]?.nom
+                : patientLie?.nom;
+
+              setDernierMessage({
+                texte: message.texte,
+                created_at: message.created_at,
+                sender_role: message.sender_role,
+                nomPatient: nomPatient ?? "Patient",
+              });
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.error("Erreur inattendue sur l’accueil médecin :", error);
+      Alert.alert("Erreur", "Impossible d’actualiser les informations de l’accueil.");
+    } finally {
+      setChargementAccueil(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void chargerAccueil();
+      void rechargerPatients();
+    }, [chargerAccueil, rechargerPatients])
+  );
+
+  const deconnecter = async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      Alert.alert("Erreur", "La déconnexion est impossible pour le moment.");
+      return;
+    }
+
+    router.replace("/");
+  };
+
+  const ouvrirPage = (chemin: string) => {
+    router.push(chemin as never);
+  };
+
+  const dernierPatient = trouverDernierPatient(patients);
+  const patientProchainRdv = trouverPatientProchainRdv(patients);
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.container}>
         <View style={styles.header}>
-          <View>
+          <View style={styles.headerText}>
             <Text style={styles.label}>ESPACE MÉDECIN</Text>
-            <Text style={styles.title}>Bonjour, Docteur 👋</Text>
+            <Text style={styles.title}>Bonjour, {nomMedecin}</Text>
           </View>
 
-          <TouchableOpacity onPress={() => router.replace("/")}>
+          <TouchableOpacity onPress={() => void deconnecter()}>
             <Text style={styles.logout}>Déconnexion</Text>
           </TouchableOpacity>
         </View>
 
-        <View style={styles.alertCard}>
+        <TouchableOpacity
+          style={styles.alertCard}
+          activeOpacity={0.8}
+          onPress={() => ouvrirPage("/medecin/patients")}
+        >
           <Text style={styles.alertTitle}>🔔 Alertes</Text>
-          <Text style={styles.alertText}>Aucune nouvelle alerte pour le moment.</Text>
-        </View>
+          <Text style={styles.alertText}>
+            {chargementPatients
+              ? "Chargement des patients…"
+              : `${patients.length} patient(s) dans votre liste.`}
+          </Text>
+          <Text style={styles.cardLink}>Voir les patients ›</Text>
+        </TouchableOpacity>
 
         <Text style={styles.sectionTitle}>Tableau de bord</Text>
 
         <View style={styles.statsRow}>
           <View style={styles.statCard}>
-            <Text style={styles.statNumber}>0</Text>
+            {chargementPatients ? (
+              <ActivityIndicator color="#188B8B" />
+            ) : (
+              <Text style={styles.statNumber}>{patients.length}</Text>
+            )}
             <Text style={styles.statLabel}>Patients suivis</Text>
           </View>
+
           <View style={styles.statCard}>
-            <Text style={styles.statNumber}>0</Text>
+            {chargementAccueil ? (
+              <ActivityIndicator color="#188B8B" />
+            ) : (
+              <Text style={styles.statNumber}>
+                {nombreRendezVousAujourdhui}
+              </Text>
+            )}
             <Text style={styles.statLabel}>Rendez-vous aujourd’hui</Text>
           </View>
         </View>
 
-        <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Accès rapide</Text>
+
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.75}
+          onPress={() => ouvrirPage("/medecin/planning")}
+        >
           <Text style={styles.cardTitle}>📅 Planning</Text>
-          <Text style={styles.cardText}>Vos prochains rendez-vous apparaîtront ici.</Text>
-        </View>
+          {chargementAccueil ? (
+            <Text style={styles.cardText}>Chargement du planning…</Text>
+          ) : prochainRendezVous ? (
+            <>
+              <Text style={styles.cardHighlight}>
+                Prochain rendez-vous · {prochainRendezVous.patient_name}
+              </Text>
+              <Text style={styles.cardText}>
+                {afficherDate(prochainRendezVous.date)} à{" "}
+                {prochainRendezVous.heure}
+              </Text>
+              <Text style={styles.cardText}>{prochainRendezVous.motif}</Text>
+            </>
+          ) : (
+            <Text style={styles.cardText}>
+              Aucun rendez-vous à venir.
+            </Text>
+          )}
+          <Text style={styles.cardLink}>Ouvrir le planning ›</Text>
+        </TouchableOpacity>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>🧑‍⚕️ Dossiers patients</Text>
-          <Text style={styles.cardText}>Consultez les patients et leur historique de santé.</Text>
-        </View>
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.75}
+          onPress={() => ouvrirPage("/medecin/patients")}
+        >
+          <Text style={styles.cardTitle}>🧑‍⚕️ Patients</Text>
+          {chargementPatients ? (
+            <Text style={styles.cardText}>Chargement des patients…</Text>
+          ) : dernierPatient ? (
+            <>
+              <Text style={styles.cardHighlight}>{dernierPatient.nom}</Text>
+              <Text style={styles.cardText}>
+                {dernierPatient.derniere_consultation
+                  ? `Dernière consultation : ${afficherDate(
+                      dernierPatient.derniere_consultation
+                    )}`
+                  : dernierPatient.pathologie || "Patient suivi"}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.cardText}>Aucun patient dans votre liste.</Text>
+          )}
+          <Text style={styles.cardLink}>Voir les patients ›</Text>
+        </TouchableOpacity>
 
-        <View style={styles.card}>
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.75}
+          onPress={() => ouvrirPage("/medecin/dossiers")}
+        >
+          <Text style={styles.cardTitle}>📁 Dossiers patients</Text>
+          {chargementPatients ? (
+            <Text style={styles.cardText}>Chargement des dossiers…</Text>
+          ) : patientProchainRdv ? (
+            <>
+              <Text style={styles.cardHighlight}>
+                À revoir · {patientProchainRdv.nom}
+              </Text>
+              <Text style={styles.cardText}>
+                Prochain rendez-vous :{" "}
+                {afficherDate(patientProchainRdv.prochain_rdv)}
+              </Text>
+              <Text style={styles.cardText}>
+                {patientProchainRdv.pathologie || "Dossier patient"}
+              </Text>
+            </>
+          ) : dernierPatient ? (
+            <>
+              <Text style={styles.cardHighlight}>{dernierPatient.nom}</Text>
+              <Text style={styles.cardText}>
+                {dernierPatient.derniere_consultation
+                  ? `Dernière consultation : ${afficherDate(
+                      dernierPatient.derniere_consultation
+                    )}`
+                  : "Consultez les dossiers de vos patients."}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.cardText}>Aucun dossier à afficher.</Text>
+          )}
+          <Text style={styles.cardLink}>Ouvrir les dossiers ›</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.75}
+          onPress={() => ouvrirPage("/medecin/messagerie")}
+        >
           <Text style={styles.cardTitle}>💬 Messagerie</Text>
-          <Text style={styles.cardText}>Répondez aux messages de vos patients.</Text>
-        </View>
+          {chargementAccueil ? (
+            <Text style={styles.cardText}>Chargement des messages…</Text>
+          ) : dernierMessage ? (
+            <>
+              <Text style={styles.cardHighlight}>
+                {dernierMessage.nomPatient}
+                {dernierMessage.sender_role === "patient"
+                  ? " vous a écrit"
+                  : " · dernier échange"}
+              </Text>
+              <Text style={styles.cardText} numberOfLines={2}>
+                {dernierMessage.texte}
+              </Text>
+              <Text style={styles.cardDate}>
+                {afficherDateHeure(dernierMessage.created_at)}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.cardText}>Aucun message pour le moment.</Text>
+          )}
+          <Text style={styles.cardLink}>Ouvrir la messagerie ›</Text>
+        </TouchableOpacity>
 
-        <View style={styles.card}>
+        <TouchableOpacity
+          style={styles.card}
+          activeOpacity={0.75}
+          onPress={() => ouvrirPage("/medecin/profil")}
+        >
           <Text style={styles.cardTitle}>👤 Mon profil</Text>
-          <Text style={styles.cardText}>Gérez vos informations professionnelles.</Text>
-        </View>
+          <Text style={styles.cardHighlight}>{nomMedecin}</Text>
+          <Text style={styles.cardText}>
+            {emailMedecin || "Adresse courriel non disponible"}
+          </Text>
+          <Text style={styles.cardLink}>Voir mon profil ›</Text>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
-
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {flex: 1,backgroundColor: "#F4F8FB"},
-  container: { flexGrow: 1, padding: 22, backgroundColor: "#F4F8FB" },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 24 },
-  label: { color: "#188B8B", fontSize: 12, fontWeight: "700" },
-  title: { color: "#17324D", fontSize: 23, fontWeight: "700", marginTop: 5 },
-  logout: { color: "#D9534F", fontWeight: "600" },
-  alertCard: { backgroundColor: "#FFF3E5", borderRadius: 14, padding: 18, marginBottom: 24 },
-  alertTitle: { color: "#8A4B08", fontSize: 16, fontWeight: "700", marginBottom: 7 },
-  alertText: { color: "#795B3A" },
-  sectionTitle: { color: "#17324D", fontSize: 19, fontWeight: "700", marginBottom: 12 },
-  statsRow: { flexDirection: "row", gap: 12, marginBottom: 13 },
-  statCard: { flex: 1, backgroundColor: "white", borderRadius: 14, padding: 17 },
-  statNumber: { color: "#188B8B", fontSize: 27, fontWeight: "700" },
-  statLabel: { color: "#687786", marginTop: 5 },
-  card: { backgroundColor: "white", borderRadius: 14, padding: 18, marginBottom: 13 },
-  cardTitle: { color: "#17324D", fontSize: 16, fontWeight: "700", marginBottom: 8 },
-  cardText: { color: "#687786", lineHeight: 21 },
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F4F8FB",
+  },
+  container: {
+    flexGrow: 1,
+    padding: 22,
+    backgroundColor: "#F4F8FB",
+  },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 24,
+  },
+  headerText: {
+    flex: 1,
+    paddingRight: 10,
+  },
+  label: {
+    color: "#188B8B",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  title: {
+    color: "#17324D",
+    fontSize: 23,
+    fontWeight: "700",
+    marginTop: 5,
+  },
+  logout: {
+    color: "#D9534F",
+    fontWeight: "600",
+  },
+  alertCard: {
+    backgroundColor: "#FFF3E5",
+    borderRadius: 14,
+    padding: 18,
+    marginBottom: 24,
+  },
+  alertTitle: {
+    color: "#8A4B08",
+    fontSize: 16,
+    fontWeight: "700",
+    marginBottom: 7,
+  },
+  alertText: {
+    color: "#795B3A",
+    lineHeight: 20,
+  },
+  sectionTitle: {
+    color: "#17324D",
+    fontSize: 19,
+    fontWeight: "700",
+    marginBottom: 12,
+  },
+  statsRow: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 22,
+  },
+  statCard: {
+    flex: 1,
+    minHeight: 100,
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 17,
+  },
+  statNumber: {
+    color: "#188B8B",
+    fontSize: 27,
+    fontWeight: "700",
+  },
+  statLabel: {
+    color: "#687786",
+    marginTop: 5,
+  },
+  card: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    padding: 18,
+    marginBottom: 13,
+    borderWidth: 1,
+    borderColor: "#E6EDF2",
+  },
+  cardTitle: {
+    color: "#17324D",
+    fontSize: 16,
+    fontWeight: "700",
+    marginBottom: 8,
+  },
+  cardHighlight: {
+    color: "#188B8B",
+    fontSize: 14,
+    fontWeight: "700",
+    marginBottom: 5,
+  },
+  cardText: {
+    color: "#687786",
+    lineHeight: 21,
+  },
+  cardDate: {
+    color: "#8A9AA8",
+    fontSize: 12,
+    marginTop: 5,
+  },
+  cardLink: {
+    color: "#188B8B",
+    fontWeight: "700",
+    marginTop: 12,
+  },
 });

@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Notifications from "expo-notifications";
 import { Calendar } from "react-native-calendars";
 import {
@@ -14,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { supabase } from "../../lib/supabase";
 
 type Periode = "Matin" | "Après-midi";
 
@@ -23,22 +23,29 @@ type Creneau = {
 };
 
 type RendezVous = {
-  id?: string;
+  id: string;
+  doctor_email: string;
+  patient_email: string;
+  patient_name: string;
+  doctor_name: string;
   type: string;
   date: string;
   heure: string;
-  medecin?: string;
-  lieu?: string;
-  plageHoraire?: string;
-  presenceConfirmee?: boolean;
+  motif: string;
+  lieu: string | null;
+  presence_confirmee: boolean;
   reminderNotificationId?: string;
 };
 
-const CLE_RENDEZ_VOUS = "rendezVousPatient";
+type Medecin = {
+  nom: string;
+  email: string;
+};
 
-const MEDECINS = [
-  "Dr. Sophie Martin — Cardiologue",
-  "Dr. Alex Roy — Médecine générale",
+const MEDECINS: Medecin[] = [
+  { nom: "Dr Grey — Dermatologue", email: "drgrey@cardia.com" },
+  { nom: "Dr Maboul — Cardiologue", email: "drmaboul@cardia.com" },
+  { nom: "Dr House — Généraliste", email: "drhouse@cardia.com" },
 ];
 
 const LIEUX = ["Cabinet principal", "Centre médical"];
@@ -91,29 +98,23 @@ function choisirHeuresAleatoires(heures: string[]): string[] {
 
 function genererCreneauxDisponibles(): Creneau[] {
   const matin = choisirHeuresAleatoires(HEURES_MATIN).map(
-    (heure): Creneau => ({
-      heure,
-      periode: "Matin",
-    })
+    (heure): Creneau => ({ heure, periode: "Matin" })
   );
 
   const apresMidi = choisirHeuresAleatoires(HEURES_APRES_MIDI).map(
-    (heure): Creneau => ({
-      heure,
-      periode: "Après-midi",
-    })
+    (heure): Creneau => ({ heure, periode: "Après-midi" })
   );
 
   return [...matin, ...apresMidi];
 }
 
-function trierRendezVous(liste: RendezVous[]) {
+function trierRendezVous(liste: RendezVous[]): RendezVous[] {
   return [...liste].sort((a, b) =>
     `${a.date}T${a.heure}`.localeCompare(`${b.date}T${b.heure}`)
   );
 }
 
-function afficherDate(date: string) {
+function afficherDate(date: string): string {
   const [annee, mois, jour] = date.split("-").map(Number);
 
   if (!annee || !mois || !jour) return date;
@@ -126,7 +127,7 @@ function afficherDate(date: string) {
   });
 }
 
-function dateAujourdhui() {
+function dateAujourdhui(): string {
   const maintenant = new Date();
   const annee = maintenant.getFullYear();
   const mois = String(maintenant.getMonth() + 1).padStart(2, "0");
@@ -135,18 +136,14 @@ function dateAujourdhui() {
   return `${annee}-${mois}-${jour}`;
 }
 
-function dateHeureRendezVous(rdv: RendezVous) {
+function dateHeureRendezVous(rdv: RendezVous): Date {
   const [annee, mois, jour] = rdv.date.split("-").map(Number);
   const [heure, minute] = rdv.heure.split(":").map(Number);
 
   return new Date(annee, mois - 1, jour, heure, minute);
 }
 
-function creerId() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-async function demanderPermissionNotifications() {
+async function demanderPermissionNotifications(): Promise<boolean> {
   const permission = await Notifications.getPermissionsAsync();
 
   if (permission.granted) return true;
@@ -156,25 +153,22 @@ async function demanderPermissionNotifications() {
 }
 
 async function programmerRappel(
-  rdv: RendezVous,
-  idRdv: string
+  rdv: RendezVous
 ): Promise<string | undefined> {
-  const dateRdv = dateHeureRendezVous(rdv);
-  const dateRappel = new Date(dateRdv.getTime() - 24 * 60 * 60 * 1000);
+  const dateRappel = new Date(
+    dateHeureRendezVous(rdv).getTime() - 24 * 60 * 60 * 1000
+  );
 
-  // Aucun rappel si le délai de 24 heures est déjà passé.
   if (dateRappel.getTime() <= Date.now()) return undefined;
 
   const autorise = await demanderPermissionNotifications();
   if (!autorise) return undefined;
 
-  const heureAffichee = rdv.plageHoraire ?? rdv.heure;
-
   return Notifications.scheduleNotificationAsync({
     content: {
       title: "Rappel de rendez-vous",
-      body: `Votre rendez-vous avec ${rdv.medecin ?? "votre médecin"} est prévu demain à ${heureAffichee}. Confirmez votre présence.`,
-      data: { rendezVousId: idRdv },
+      body: `Votre rendez-vous avec ${rdv.doctor_name} est prévu demain à ${rdv.heure}.`,
+      data: { rendezVousId: rdv.id },
     },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.DATE,
@@ -187,13 +181,16 @@ export default function RendezVousPatient() {
   const router = useRouter();
 
   const [rendezVous, setRendezVous] = useState<RendezVous[]>([]);
+  const [emailPatient, setEmailPatient] = useState<string | null>(null);
+  const [nomPatient, setNomPatient] = useState("Patient");
+  const [chargement, setChargement] = useState(true);
+  const [enregistrement, setEnregistrement] = useState(false);
 
-  // États de la popup de prise de rendez-vous
   const [modalVisible, setModalVisible] = useState(false);
   const [step, setStep] = useState(1);
 
   const [typeRdv, setTypeRdv] = useState<string | null>(null);
-  const [medecin, setMedecin] = useState<string | null>(null);
+  const [medecin, setMedecin] = useState<Medecin | null>(null);
   const [lieu, setLieu] = useState<string | null>(null);
   const [dateRdv, setDateRdv] = useState<string | null>(null);
   const [heureRdv, setHeureRdv] = useState<string | null>(null);
@@ -202,76 +199,103 @@ export default function RendezVousPatient() {
 
   const chargerRendezVous = useCallback(async () => {
     try {
-      const sauvegarde = await AsyncStorage.getItem(CLE_RENDEZ_VOUS);
+      const { data: authData, error: authError } =
+        await supabase.auth.getUser();
 
-      if (!sauvegarde) {
+      if (authError || !authData.user?.email) {
+        setEmailPatient(null);
         setRendezVous([]);
+        Alert.alert(
+          "Connexion nécessaire",
+          "Connectez-vous à votre compte patient pour voir vos rendez-vous."
+        );
         return;
       }
 
-      const donnees: unknown = JSON.parse(sauvegarde);
+      const email = authData.user.email.trim().toLowerCase();
+      setEmailPatient(email);
 
-      // Compatibilité avec une ancienne sauvegarde contenant un seul rendez-vous.
-      const listeInitiale: RendezVous[] = Array.isArray(donnees)
-        ? donnees
-        : donnees
-          ? [donnees as RendezVous]
-          : [];
+      const { data: profil } = await supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("id", authData.user.id)
+        .maybeSingle();
 
-      let liste = trierRendezVous(
-        listeInitiale.map((rdv) => ({
-          ...rdv,
-          id: rdv.id ?? creerId(),
-          presenceConfirmee: rdv.presenceConfirmee ?? false,
-        }))
-      );
+      setNomPatient(profil?.full_name?.trim() || "Elton John");
 
-      // Programme les rappels manquants pour les rendez-vous futurs.
+      const { data, error } = await supabase
+        .from("rendez_vous")
+        .select(
+          "id, doctor_email, patient_email, patient_name, doctor_name, type, date, heure, motif, lieu, presence_confirmee"
+        )
+        .eq("patient_email", email)
+        .order("date", { ascending: true })
+        .order("heure", { ascending: true });
+
+      if (error) throw error;
+
+      const liste = (data ?? []) as RendezVous[];
+
+      // Programme un rappel pour les rendez-vous futurs sans confirmation.
       for (let i = 0; i < liste.length; i++) {
         const rdv = liste[i];
-        const dateRdvObjet = dateHeureRendezVous(rdv);
 
         if (
-          dateRdvObjet.getTime() > Date.now() &&
-          !rdv.presenceConfirmee &&
-          !rdv.reminderNotificationId
+          !rdv.presence_confirmee &&
+          dateHeureRendezVous(rdv).getTime() > Date.now()
         ) {
           try {
-            const notificationId = await programmerRappel(rdv, rdv.id!);
-
-            if (notificationId) {
-              liste[i] = {
-                ...rdv,
-                reminderNotificationId: notificationId,
-              };
-            }
+            liste[i] = {
+              ...rdv,
+              reminderNotificationId: await programmerRappel(rdv),
+            };
           } catch (error) {
-            console.error("Impossible de programmer le rappel :", error);
+            console.warn("Impossible de programmer le rappel :", error);
           }
         }
       }
 
-      await AsyncStorage.setItem(CLE_RENDEZ_VOUS, JSON.stringify(liste));
-      setRendezVous(liste);
+      setRendezVous(trierRendezVous(liste));
     } catch (error) {
       console.error("Erreur de chargement des rendez-vous :", error);
-      Alert.alert("Erreur", "Impossible de charger les rendez-vous.");
+      Alert.alert(
+        "Erreur",
+        "Impossible de charger les rendez-vous depuis Supabase. Vérifiez la table et ses règles d’accès."
+      );
       setRendezVous([]);
+    } finally {
+      setChargement(false);
     }
   }, []);
 
-  // Recharge les rendez-vous à chaque ouverture de la page.
   useFocusEffect(
     useCallback(() => {
-      chargerRendezVous();
+      setChargement(true);
+      void chargerRendezVous();
+
+      const canal = supabase
+        .channel("rendez-vous-patient")
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "rendez_vous",
+          },
+          () => {
+            void chargerRendezVous();
+          }
+        )
+        .subscribe();
+
+      return () => {
+        void supabase.removeChannel(canal);
+      };
     }, [chargerRendezVous])
   );
 
-  const enregistrerListe = async (liste: RendezVous[]) => {
-    const listeTriee = trierRendezVous(liste);
-
-    await AsyncStorage.setItem(CLE_RENDEZ_VOUS, JSON.stringify(listeTriee));
-    setRendezVous(listeTriee);
+  const enregistrerListe = (liste: RendezVous[]) => {
+    setRendezVous(trierRendezVous(liste));
   };
 
   const reinitialiserSelection = () => {
@@ -297,7 +321,7 @@ export default function RendezVousPatient() {
   };
 
   const confirmerRendezVous = async () => {
-    if (!typeRdv || !medecin || !dateRdv || !heureRdv || !plageRdv) {
+    if (!emailPatient || !medecin || !typeRdv || !dateRdv || !heureRdv) {
       Alert.alert(
         "Information manquante",
         "Vérifiez les détails du rendez-vous."
@@ -305,46 +329,58 @@ export default function RendezVousPatient() {
       return;
     }
 
-    const nouveauRendezVous: RendezVous = {
-      id: creerId(),
+    setEnregistrement(true);
+
+    const nouveauRendezVous = {
+      doctor_email: medecin.email,
+      patient_email: emailPatient,
+      patient_name: nomPatient,
+      doctor_name: medecin.nom,
       type: typeRdv,
-      medecin,
-      lieu: typeRdv === "cabinet" ? lieu ?? "" : "Téléconsultation",
       date: dateRdv,
       heure: heureRdv,
-      plageHoraire: plageRdv,
-      presenceConfirmee: false,
+      motif: "Consultation",
+      lieu: typeRdv === "cabinet" ? lieu : "Téléconsultation",
+      presence_confirmee: false,
     };
 
     try {
-      const sauvegarde = await AsyncStorage.getItem(CLE_RENDEZ_VOUS);
-      const donnees: unknown = sauvegarde ? JSON.parse(sauvegarde) : [];
+      const { data, error } = await supabase
+        .from("rendez_vous")
+        .insert(nouveauRendezVous)
+        .select(
+          "id, doctor_email, patient_email, patient_name, doctor_name, type, date, heure, motif, lieu, presence_confirmee"
+        )
+        .single();
 
-      const anciensRendezVous: RendezVous[] = Array.isArray(donnees)
-        ? donnees
-        : donnees
-          ? [donnees as RendezVous]
-          : [];
+      if (error) throw error;
 
-      const listeTriee = trierRendezVous([
-        ...anciensRendezVous,
-        nouveauRendezVous,
-      ]);
+      const rdvEnregistre = data as RendezVous;
 
-      await AsyncStorage.setItem(CLE_RENDEZ_VOUS, JSON.stringify(listeTriee));
-      setRendezVous(listeTriee);
+      try {
+        rdvEnregistre.reminderNotificationId =
+          await programmerRappel(rdvEnregistre);
+      } catch (error) {
+        console.warn("Impossible de programmer le rappel :", error);
+      }
+
+      enregistrerListe([...rendezVous, rdvEnregistre]);
       fermerPopup();
 
       Alert.alert(
         "Rendez-vous confirmé",
-        "Votre rendez-vous a été ajouté à votre espace patient."
+        "Votre rendez-vous a été enregistré. Il apparaîtra dans le planning du médecin."
       );
 
-      // Recharge la liste et tente de programmer un rappel.
       void chargerRendezVous();
     } catch (error) {
       console.error("Erreur d’enregistrement du rendez-vous :", error);
-      Alert.alert("Erreur", "Impossible d'enregistrer le rendez-vous.");
+      Alert.alert(
+        "Erreur",
+        "Impossible d’enregistrer le rendez-vous. Vérifiez les règles d’accès Supabase."
+      );
+    } finally {
+      setEnregistrement(false);
     }
   };
 
@@ -358,23 +394,27 @@ export default function RendezVousPatient() {
           text: "Confirmer",
           onPress: async () => {
             try {
+              const { error } = await supabase
+                .from("rendez_vous")
+                .update({ presence_confirmee: true })
+                .eq("id", rdv.id)
+                .eq("patient_email", emailPatient);
+
+              if (error) throw error;
+
               if (rdv.reminderNotificationId) {
                 await Notifications.cancelScheduledNotificationAsync(
                   rdv.reminderNotificationId
                 );
               }
 
-              const listeModifiee = rendezVous.map((item) =>
-                item.id === rdv.id
-                  ? {
-                      ...item,
-                      presenceConfirmee: true,
-                      reminderNotificationId: undefined,
-                    }
-                  : item
+              enregistrerListe(
+                rendezVous.map((item) =>
+                  item.id === rdv.id
+                    ? { ...item, presence_confirmee: true }
+                    : item
+                )
               );
-
-              await enregistrerListe(listeModifiee);
             } catch (error) {
               console.error("Erreur de confirmation :", error);
               Alert.alert(
@@ -399,20 +439,29 @@ export default function RendezVousPatient() {
           style: "destructive",
           onPress: async () => {
             try {
+              const { error } = await supabase
+                .from("rendez_vous")
+                .delete()
+                .eq("id", rdv.id)
+                .eq("patient_email", emailPatient);
+
+              if (error) throw error;
+
               if (rdv.reminderNotificationId) {
                 await Notifications.cancelScheduledNotificationAsync(
                   rdv.reminderNotificationId
                 );
               }
 
-              const listeModifiee = rendezVous.filter(
-                (item) => item.id !== rdv.id
+              enregistrerListe(
+                rendezVous.filter((item) => item.id !== rdv.id)
               );
-
-              await enregistrerListe(listeModifiee);
             } catch (error) {
               console.error("Erreur de suppression :", error);
-              Alert.alert("Erreur", "Impossible de supprimer le rendez-vous.");
+              Alert.alert(
+                "Erreur",
+                "Impossible de supprimer le rendez-vous."
+              );
             }
           },
         },
@@ -448,25 +497,23 @@ export default function RendezVousPatient() {
           <Text style={styles.bookButtonText}>Prendre rendez-vous</Text>
         </Pressable>
 
-        {rendezVousAVenir.length > 0 ? (
+        {chargement ? (
+          <View style={styles.card}>
+            <Text style={styles.emptyText}>Chargement des rendez-vous…</Text>
+          </View>
+        ) : rendezVousAVenir.length > 0 ? (
           rendezVousAVenir.map((rdv, index) => (
-            <View
-              key={rdv.id ?? `${rdv.date}-${rdv.heure}-${index}`}
-              style={styles.card}
-            >
+            <View key={rdv.id} style={styles.card}>
               <Text style={styles.badge}>
                 {index === 0 ? "Prochain rendez-vous" : "À venir"}
               </Text>
 
-              <Text style={styles.doctor}>{rdv.medecin ?? "Médecin"}</Text>
+              <Text style={styles.doctor}>{rdv.doctor_name}</Text>
 
               <View style={styles.separator} />
 
               <Text style={styles.detail}>📅 {afficherDate(rdv.date)}</Text>
-
-              <Text style={styles.detail}>
-                🕐 {rdv.plageHoraire ?? rdv.heure}
-              </Text>
+              <Text style={styles.detail}>🕐 {rdv.heure}</Text>
 
               <Text style={styles.detail}>
                 {rdv.type === "cabinet"
@@ -478,18 +525,20 @@ export default function RendezVousPatient() {
                 <Text style={styles.detail}>Lieu : {rdv.lieu}</Text>
               ) : null}
 
+              <Text style={styles.detail}>Motif : {rdv.motif}</Text>
+
               <Text
                 style={[
                   styles.presenceStatus,
-                  rdv.presenceConfirmee && styles.presenceConfirmed,
+                  rdv.presence_confirmee && styles.presenceConfirmed,
                 ]}
               >
-                {rdv.presenceConfirmee
+                {rdv.presence_confirmee
                   ? "✓ Présence confirmée"
                   : "Présence non confirmée"}
               </Text>
 
-              {!rdv.presenceConfirmee && (
+              {!rdv.presence_confirmee && (
                 <Pressable
                   style={styles.confirmPresenceButton}
                   onPress={() => confirmerPresence(rdv)}
@@ -529,7 +578,6 @@ export default function RendezVousPatient() {
         </Pressable>
       </ScrollView>
 
-      {/* Popup de prise de rendez-vous */}
       <Modal
         visible={modalVisible}
         transparent
@@ -607,16 +655,16 @@ export default function RendezVousPatient() {
 
                   <Text style={styles.fieldTitle}>Médecin</Text>
 
-                  {MEDECINS.map((nom) => (
+                  {MEDECINS.map((item) => (
                     <Pressable
-                      key={nom}
+                      key={item.email}
                       style={[
                         styles.optionButton,
-                        medecin === nom && styles.optionSelected,
+                        medecin?.email === item.email && styles.optionSelected,
                       ]}
-                      onPress={() => setMedecin(nom)}
+                      onPress={() => setMedecin(item)}
                     >
-                      <Text style={styles.optionText}>{nom}</Text>
+                      <Text style={styles.optionText}>{item.nom}</Text>
                     </Pressable>
                   ))}
 
@@ -719,7 +767,9 @@ export default function RendezVousPatient() {
                         ]}
                         onPress={() => {
                           setHeureRdv(creneau.heure);
-                          setPlageRdv(`Matin — ${creneau.heure}`);
+                          setPlageRdv(
+                            `Matin — ${creneau.heure}`
+                          );
                         }}
                       >
                         <Text style={styles.optionText}>{creneau.heure}</Text>
@@ -741,7 +791,9 @@ export default function RendezVousPatient() {
                         ]}
                         onPress={() => {
                           setHeureRdv(creneau.heure);
-                          setPlageRdv(`Après-midi — ${creneau.heure}`);
+                          setPlageRdv(
+                            `Après-midi — ${creneau.heure}`
+                          );
                         }}
                       >
                         <Text style={styles.optionText}>{creneau.heure}</Text>
@@ -780,28 +832,32 @@ export default function RendezVousPatient() {
                         ? "Au cabinet"
                         : "Téléconsultation"}
                     </Text>
-
-                    <Text style={styles.summaryText}>Médecin : {medecin}</Text>
-
+                    <Text style={styles.summaryText}>
+                      Médecin : {medecin?.nom}
+                    </Text>
                     {typeRdv === "cabinet" && (
                       <Text style={styles.summaryText}>Lieu : {lieu}</Text>
                     )}
-
                     <Text style={styles.summaryText}>
                       Date : {dateRdv ? afficherDate(dateRdv) : ""}
                     </Text>
-
                     <Text style={styles.summaryText}>
                       Horaire : {plageRdv}
                     </Text>
                   </View>
 
                   <TouchableOpacity
-                    style={styles.stepButton}
-                    onPress={confirmerRendezVous}
+                    disabled={enregistrement}
+                    style={[
+                      styles.stepButton,
+                      enregistrement && styles.stepButtonDisabled,
+                    ]}
+                    onPress={() => void confirmerRendezVous()}
                   >
                     <Text style={styles.stepButtonText}>
-                      Confirmer le rendez-vous
+                      {enregistrement
+                        ? "Enregistrement…"
+                        : "Confirmer le rendez-vous"}
                     </Text>
                   </TouchableOpacity>
                 </>
@@ -824,7 +880,6 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     paddingBottom: 36,
   },
-
   backButton: {
     alignSelf: "flex-start",
     marginBottom: 18,
@@ -835,7 +890,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
   },
-
   title: {
     color: "#17324D",
     fontSize: 27,
@@ -848,7 +902,6 @@ const styles = StyleSheet.create({
     marginTop: 7,
     marginBottom: 20,
   },
-
   bookButton: {
     minHeight: 52,
     backgroundColor: "#188B8B",
@@ -863,7 +916,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
   },
-
   card: {
     backgroundColor: "#FFFFFF",
     borderRadius: 16,
@@ -900,7 +952,6 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginBottom: 9,
   },
-
   presenceStatus: {
     color: "#A96F16",
     fontSize: 13,
@@ -940,7 +991,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
   },
-
   emptyTitle: {
     color: "#17324D",
     fontSize: 16,
@@ -962,7 +1012,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
   },
-
   modalOverlay: {
     flex: 1,
     backgroundColor: "rgba(23, 50, 77, 0.48)",

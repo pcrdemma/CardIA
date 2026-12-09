@@ -1,5 +1,5 @@
-import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
 import {
   Alert,
   Modal,
@@ -23,38 +23,60 @@ type Creneau = {
   periode: Periode;
 };
 
-type RendezVous = {
-  type: string;
-  medecin: string;
-  lieu: string;
-  date: string;
-  heure: string;
-  plageHoraire?: string;
+type Medecin = {
+  id: string;
+  nom: string;
+  specialite: string;
+  email: string;
 };
 
-type MessageApercu = {
+type RendezVous = {
   id: string;
-  texte: string;
+  type: string;
+  doctor_email: string;
+  doctor_name: string;
+  patient_email: string;
+  patient_name: string;
+  motif: string;
+  lieu: string | null;
+  date: string;
   heure: string;
-  envoyeParMoi: boolean;
-  dateCreation?: number;
+  presence_confirmee: boolean;
 };
 
 type ConversationApercu = {
   id: string;
   nom: string;
   specialite: string;
-  emoji?: string;
-  messages: MessageApercu[];
-  doitRepondre: boolean;
+  texte: string;
+  heure: string;
+  dateCreation: number;
+  nonLu: boolean;
 };
 
-const CLE_RENDEZ_VOUS = "rendezVousPatient";
-const CLE_CONVERSATIONS = "conversationsPatient";
+type EtatMessagerie = {
+  dernieresLectures?: Record<string, number>;
+};
 
-const MEDECINS = [
-  "Dr. Sophie Martin — Cardiologue",
-  "Dr. Alex Roy — Médecine générale",
+const MEDECINS: Medecin[] = [
+  {
+    id: "drgrey",
+    nom: "Dr Grey",
+    specialite: "Dermatologue",
+    email: "drgrey@cardia.com",
+  },
+  {
+    id: "drmaboul",
+    nom: "Dr Maboul",
+    specialite: "Cardiologue",
+    email: "drmaboul@cardia.com",
+  },
+  {
+    id: "drhouse",
+    nom: "Dr House",
+    specialite: "Généraliste",
+    email: "drhouse@cardia.com",
+  },
 ];
 
 const LIEUX = ["Cabinet principal", "Centre médical"];
@@ -80,56 +102,41 @@ const HEURES_APRES_MIDI = [
 const MIN_BPM_SIMULE = 35;
 const MAX_BPM_SIMULE = 220;
 
-function genererBpmAleatoire() {
+function genererBpmAleatoire(): number {
   const chanceExtreme = Math.random();
 
   if (chanceExtreme < 0.15) {
-    return Math.floor(Math.random() * 16) + 35; // 35 à 50 BPM
+    return Math.floor(Math.random() * 16) + 35;
   }
 
   if (chanceExtreme < 0.3) {
-    return Math.floor(Math.random() * 71) + 150; // 150 à 220 BPM
+    return Math.floor(Math.random() * 71) + 150;
   }
 
-  return Math.floor(Math.random() * 41) + 60; // 60 à 100 BPM
+  return Math.floor(Math.random() * 41) + 60;
 }
 
 function obtenirEtatBpm(bpm: number) {
   if (bpm < 50) {
-    return {
-      label: "Très bas — simulation",
-      couleur: "#FF1744",
-    };
+    return { label: "Très bas — simulation", couleur: "#FF1744" };
   }
 
   if (bpm < 60) {
-    return {
-      label: "Bas — simulation",
-      couleur: "#FF9100",
-    };
+    return { label: "Bas — simulation", couleur: "#FF9100" };
   }
 
   if (bpm <= 100) {
-    return {
-      label: "Plage habituelle — simulation",
-      couleur: "#00C853",
-    };
+    return { label: "Plage habituelle — simulation", couleur: "#00C853" };
   }
 
   if (bpm < 150) {
-    return {
-      label: "Élevé — simulation",
-      couleur: "#FF9100",
-    };
+    return { label: "Élevé — simulation", couleur: "#FF9100" };
   }
 
-  return {
-    label: "Très élevé — simulation",
-    couleur: "#FF1744",
-  };
+  return { label: "Très élevé — simulation", couleur: "#FF1744" };
 }
 
-function creerArcBpm(debutBpm: number, finBpm: number) {
+function creerArcBpm(debutBpm: number, finBpm: number): string {
   const centreX = 150;
   const centreY = 148;
   const rayon = 112;
@@ -137,7 +144,6 @@ function creerArcBpm(debutBpm: number, finBpm: number) {
   const progressionDebut =
     (debutBpm - MIN_BPM_SIMULE) /
     (MAX_BPM_SIMULE - MIN_BPM_SIMULE);
-
   const progressionFin =
     (finBpm - MIN_BPM_SIMULE) /
     (MAX_BPM_SIMULE - MIN_BPM_SIMULE);
@@ -169,12 +175,9 @@ function JaugeBpm({ bpm }: { bpm: number }) {
     )
   );
 
-  const angleDegres = 180 - progression * 180;
-  const angleRadians = (angleDegres * Math.PI) / 180;
-
+  const angleRadians = ((180 - progression * 180) * Math.PI) / 180;
   const aiguilleX = centreX + longueurAiguille * Math.cos(angleRadians);
   const aiguilleY = centreY - longueurAiguille * Math.sin(angleRadians);
-
   const etat = obtenirEtatBpm(bpm);
 
   const segments = [
@@ -187,12 +190,7 @@ function JaugeBpm({ bpm }: { bpm: number }) {
 
   return (
     <View style={styles.gaugeContainer}>
-      <Svg
-        width="100%"
-        height={hauteur}
-        viewBox={`0 0 ${largeur} ${hauteur}`}
-      >
-        {/* Fond de la jauge */}
+      <Svg width="100%" height={hauteur} viewBox={`0 0 ${largeur} ${hauteur}`}>
         <Path
           d={`M ${centreX - rayon} ${centreY} A ${rayon} ${rayon} 0 0 1 ${
             centreX + rayon
@@ -203,7 +201,6 @@ function JaugeBpm({ bpm }: { bpm: number }) {
           strokeLinecap="round"
         />
 
-        {/* Segments colorés */}
         {segments.map((segment) => (
           <Path
             key={`${segment.debut}-${segment.fin}`}
@@ -215,21 +212,16 @@ function JaugeBpm({ bpm }: { bpm: number }) {
           />
         ))}
 
-        {/* Repères sur l’arc */}
         {[0, 0.25, 0.5, 0.75, 1].map((repere) => {
           const angle = Math.PI - repere * Math.PI;
-          const x1 = centreX + (rayon - 15) * Math.cos(angle);
-          const y1 = centreY - (rayon - 15) * Math.sin(angle);
-          const x2 = centreX + (rayon + 1) * Math.cos(angle);
-          const y2 = centreY - (rayon + 1) * Math.sin(angle);
 
           return (
             <Line
               key={repere}
-              x1={x1}
-              y1={y1}
-              x2={x2}
-              y2={y2}
+              x1={centreX + (rayon - 15) * Math.cos(angle)}
+              y1={centreY - (rayon - 15) * Math.sin(angle)}
+              x2={centreX + (rayon + 1) * Math.cos(angle)}
+              y2={centreY - (rayon + 1) * Math.sin(angle)}
               stroke="#FFFFFF"
               strokeWidth={3}
               strokeLinecap="round"
@@ -237,7 +229,6 @@ function JaugeBpm({ bpm }: { bpm: number }) {
           );
         })}
 
-        {/* Aiguille */}
         <Line
           x1={centreX}
           y1={centreY}
@@ -248,7 +239,6 @@ function JaugeBpm({ bpm }: { bpm: number }) {
           strokeLinecap="round"
         />
 
-        {/* Pivot central */}
         <Circle
           cx={centreX}
           cy={centreY}
@@ -257,7 +247,6 @@ function JaugeBpm({ bpm }: { bpm: number }) {
           stroke="#17324D"
           strokeWidth={5}
         />
-
         <Circle cx={centreX} cy={centreY} r={4} fill={etat.couleur} />
       </Svg>
 
@@ -290,24 +279,18 @@ function choisirHeuresAleatoires(heures: string[]): string[] {
 }
 
 function genererCreneauxDisponibles(): Creneau[] {
-  const creneauxMatin = choisirHeuresAleatoires(HEURES_MATIN).map(
-    (heure): Creneau => ({
-      heure,
-      periode: "Matin",
-    })
+  const matin = choisirHeuresAleatoires(HEURES_MATIN).map(
+    (heure): Creneau => ({ heure, periode: "Matin" })
   );
 
-  const creneauxApresMidi = choisirHeuresAleatoires(HEURES_APRES_MIDI).map(
-    (heure): Creneau => ({
-      heure,
-      periode: "Après-midi",
-    })
+  const apresMidi = choisirHeuresAleatoires(HEURES_APRES_MIDI).map(
+    (heure): Creneau => ({ heure, periode: "Après-midi" })
   );
 
-  return [...creneauxMatin, ...creneauxApresMidi];
+  return [...matin, ...apresMidi];
 }
 
-function dateLocale(date: string) {
+function dateLocale(date: string): string {
   const [annee, mois, jour] = date.split("-").map(Number);
 
   if (!annee || !mois || !jour) return date;
@@ -320,7 +303,7 @@ function dateLocale(date: string) {
   });
 }
 
-function dateAujourdhui() {
+function dateAujourdhui(): string {
   const maintenant = new Date();
   const annee = maintenant.getFullYear();
   const mois = String(maintenant.getMonth() + 1).padStart(2, "0");
@@ -329,17 +312,37 @@ function dateAujourdhui() {
   return `${annee}-${mois}-${jour}`;
 }
 
-function trierRendezVous(liste: RendezVous[]) {
+function trierRendezVous(liste: RendezVous[]): RendezVous[] {
   return [...liste].sort((a, b) =>
     `${a.date}T${a.heure}`.localeCompare(`${b.date}T${b.heure}`)
   );
 }
 
-function dateHeureRendezVous(rdv: RendezVous) {
+function dateHeureRendezVous(rdv: RendezVous): Date {
   const [annee, mois, jour] = rdv.date.split("-").map(Number);
   const [heure, minute] = rdv.heure.split(":").map(Number);
 
   return new Date(annee, mois - 1, jour, heure, minute);
+}
+
+function obtenirMedecin(nom: string, email?: string | null): Medecin | undefined {
+  const emailNormalise = email?.trim().toLowerCase();
+
+  if (emailNormalise) {
+    const parEmail = MEDECINS.find(
+      (medecin) => medecin.email === emailNormalise
+    );
+    if (parEmail) return parEmail;
+  }
+
+  const nomNormalise = nom
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+  return MEDECINS.find((medecin) =>
+    nomNormalise.includes(medecin.nom.toLowerCase().replace("dr ", ""))
+  );
 }
 
 export default function IndexPatientScreen() {
@@ -348,10 +351,11 @@ export default function IndexPatientScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [step, setStep] = useState(1);
   const [nomPatient, setNomPatient] = useState("Patient");
+  const [emailPatient, setEmailPatient] = useState<string | null>(null);
   const [bpm, setBpm] = useState(genererBpmAleatoire);
 
   const [typeRdv, setTypeRdv] = useState<string | null>(null);
-  const [medecin, setMedecin] = useState<string | null>(null);
+  const [medecin, setMedecin] = useState<Medecin | null>(null);
   const [lieu, setLieu] = useState<string | null>(null);
   const [dateRdv, setDateRdv] = useState<string | null>(null);
   const [heureRdv, setHeureRdv] = useState<string | null>(null);
@@ -359,117 +363,259 @@ export default function IndexPatientScreen() {
 
   const [creneauxDisponibles, setCreneauxDisponibles] = useState<Creneau[]>([]);
   const [rendezVous, setRendezVous] = useState<RendezVous[]>([]);
-  const [conversations, setConversations] = useState<ConversationApercu[]>([]);
+  const [dernierMessage, setDernierMessage] =
+    useState<ConversationApercu | null>(null);
+  const [enregistrement, setEnregistrement] = useState(false);
 
   useEffect(() => {
     const intervalId = setInterval(() => {
       setBpm(genererBpmAleatoire());
-    }, 5_000);
+    }, 5000);
 
     return () => clearInterval(intervalId);
+  }, []);
+
+  const chargerDonnees = useCallback(async () => {
+    try {
+      const {
+        data: { user },
+        error: erreurUtilisateur,
+      } = await supabase.auth.getUser();
+
+      if (erreurUtilisateur) throw erreurUtilisateur;
+
+      if (!user?.email) {
+        setEmailPatient(null);
+        setNomPatient("Patient");
+        setRendezVous([]);
+        setDernierMessage(null);
+        return;
+      }
+
+      const email = user.email.trim().toLowerCase();
+      setEmailPatient(email);
+
+      const { data: profil, error: erreurProfil } = await supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("id", user.id)
+        .maybeSingle();
+
+      if (erreurProfil) {
+        console.error("Erreur de chargement du profil :", erreurProfil.message);
+      }
+
+      setNomPatient(profil?.full_name?.trim() || "Patient");
+
+      const { data: donneesRdv, error: erreurRdv } = await supabase
+        .from("rendez_vous")
+        .select(
+          "id, doctor_email, doctor_name, patient_email, patient_name, type, date, heure, motif, lieu, presence_confirmee"
+        )
+        .eq("patient_email", email)
+        .order("date", { ascending: true })
+        .order("heure", { ascending: true });
+
+      if (erreurRdv) {
+        console.error(
+          "Erreur de chargement des rendez-vous :",
+          erreurRdv.message
+        );
+        setRendezVous([]);
+      } else {
+        setRendezVous(trierRendezVous((donneesRdv ?? []) as RendezVous[]));
+      }
+
+      // L’état de lecture est enregistré par messagerie.tsx dans AsyncStorage.
+      let dernieresLectures: Record<string, number> = {};
+      try {
+        const etatBrut = await AsyncStorage.getItem(
+          `messageriePatientEtat_${user.id}`
+        );
+
+        if (etatBrut) {
+          const etat = JSON.parse(etatBrut) as EtatMessagerie;
+          dernieresLectures = etat.dernieresLectures ?? {};
+        }
+      } catch (error) {
+        console.error("Erreur de lecture de l’état de messagerie :", error);
+      }
+
+      // Les dossiers patient relient le compte aux conversations de chaque médecin.
+      const { data: dossiers, error: dossiersError } = await supabase
+        .from("patients")
+        .select("id, doctor_id")
+        .eq("patient_user_id", user.id);
+
+      if (dossiersError) {
+        console.error(
+          "Erreur de chargement des dossiers patient :",
+          dossiersError.message
+        );
+        setDernierMessage(null);
+        return;
+      }
+
+      const dossiersDemo = dossiers ?? [];
+      if (dossiersDemo.length === 0) {
+        setDernierMessage(null);
+        return;
+      }
+
+      const dossierIds = dossiersDemo.map((dossier) => dossier.id);
+
+      const { data: conversations, error: conversationsError } = await supabase
+        .from("conversations")
+        .select("id, doctor_id, patient_id")
+        .in("patient_id", dossierIds);
+
+      if (conversationsError) {
+        console.error(
+          "Erreur de chargement des conversations :",
+          conversationsError.message
+        );
+        setDernierMessage(null);
+        return;
+      }
+
+      const conversationsDemo = conversations ?? [];
+      if (conversationsDemo.length === 0) {
+        setDernierMessage(null);
+        return;
+      }
+
+      const doctorIds = [...new Set(conversationsDemo.map((item) => item.doctor_id))];
+
+      const { data: profilsMedecins, error: profilsError } = await supabase
+        .from("profiles")
+        .select("id, full_name, role")
+        .in("id", doctorIds)
+        .eq("role", "medecin");
+
+      if (profilsError) {
+        console.error(
+          "Erreur de chargement des médecins :",
+          profilsError.message
+        );
+        setDernierMessage(null);
+        return;
+      }
+
+      const medecinsAutorises = new Map<string, Medecin>();
+
+      for (const profilMedecin of profilsMedecins ?? []) {
+        if (!profilMedecin.full_name) continue;
+
+        const medecinTrouve = obtenirMedecin(profilMedecin.full_name);
+        if (medecinTrouve) {
+          medecinsAutorises.set(profilMedecin.id, medecinTrouve);
+        }
+      }
+
+      const conversationsAutorisees = conversationsDemo.filter((conversation) =>
+        medecinsAutorises.has(conversation.doctor_id)
+      );
+
+      if (conversationsAutorisees.length === 0) {
+        setDernierMessage(null);
+        return;
+      }
+
+      const conversationIds = conversationsAutorisees.map((item) => item.id);
+
+      const { data: messages, error: messagesError } = await supabase
+        .from("messages")
+        .select("id, conversation_id, sender_role, texte, created_at")
+        .in("conversation_id", conversationIds)
+        .eq("sender_role", "doctor")
+        .order("created_at", { ascending: false });
+
+      if (messagesError) {
+        console.error(
+          "Erreur de chargement des messages :",
+          messagesError.message
+        );
+        setDernierMessage(null);
+        return;
+      }
+
+      // On ne conserve que le message médecin le plus récent de chaque conversation.
+      const messageParConversation = new Map<
+        string,
+        { texte: string; created_at: string }
+      >();
+
+      for (const message of messages ?? []) {
+        if (!messageParConversation.has(message.conversation_id)) {
+          messageParConversation.set(message.conversation_id, {
+            texte: message.texte,
+            created_at: message.created_at,
+          });
+        }
+      }
+
+      const apercus = conversationsAutorisees.flatMap((conversation) => {
+        const message = messageParConversation.get(conversation.id);
+        const docteur = medecinsAutorises.get(conversation.doctor_id);
+
+        if (!message || !docteur) return [];
+
+        const dateCreation = new Date(message.created_at).getTime();
+        if (!Number.isFinite(dateCreation)) return [];
+
+        return [
+          {
+            id: conversation.id,
+            nom: docteur.nom,
+            specialite: docteur.specialite,
+            texte: message.texte,
+            heure: new Date(message.created_at).toLocaleTimeString("fr-FR", {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            dateCreation,
+            nonLu: dateCreation > (dernieresLectures[conversation.id] ?? 0),
+          },
+        ];
+      });
+
+      const messagesNonLus = apercus
+        .filter((message) => message.nonLu)
+        .sort((a, b) => b.dateCreation - a.dateCreation);
+
+      const tousLesMessages = apercus.sort(
+        (a, b) => b.dateCreation - a.dateCreation
+      );
+
+      // Priorité au dernier message non lu ; sinon, aperçu du dernier message reçu.
+      setDernierMessage(messagesNonLus[0] ?? tousLesMessages[0] ?? null);
+    } catch (error) {
+      console.error("Erreur de chargement de la page patient :", error);
+      setDernierMessage(null);
+    }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       let actif = true;
 
-      const chargerDonnees = async () => {
-        try {
-          const {
-            data: { user },
-            error: erreurUtilisateur,
-          } = await supabase.auth.getUser();
-
-          if (erreurUtilisateur) {
-            console.error(
-              "Erreur de récupération de l'utilisateur :",
-              erreurUtilisateur.message
-            );
-          }
-
-          if (user) {
-            const { data: profil, error: erreurProfil } = await supabase
-              .from("profiles")
-              .select("full_name")
-              .eq("id", user.id)
-              .single();
-
-            if (erreurProfil) {
-              console.error(
-                "Erreur de chargement du profil :",
-                erreurProfil.message
-              );
-            } else if (actif) {
-              setNomPatient(profil?.full_name?.trim() || "Patient");
-            }
-          } else if (actif) {
-            setNomPatient("Patient");
-          }
-
-          const [sauvegardeRdv, sauvegardeConversations] = await Promise.all([
-            AsyncStorage.getItem(CLE_RENDEZ_VOUS),
-            AsyncStorage.getItem(CLE_CONVERSATIONS),
-          ]);
-
-          if (!actif) return;
-
-          if (sauvegardeRdv) {
-            const donnees: unknown = JSON.parse(sauvegardeRdv);
-            const liste: RendezVous[] = Array.isArray(donnees)
-              ? donnees
-              : donnees
-                ? [donnees as RendezVous]
-                : [];
-
-            const listeTriee = trierRendezVous(liste);
-            setRendezVous(listeTriee);
-
-            await AsyncStorage.setItem(
-              CLE_RENDEZ_VOUS,
-              JSON.stringify(listeTriee)
-            );
-          } else {
-            setRendezVous([]);
-          }
-
-          if (sauvegardeConversations) {
-            const donnees: unknown = JSON.parse(sauvegardeConversations);
-            setConversations(Array.isArray(donnees) ? donnees : []);
-          } else {
-            setConversations([]);
-          }
-        } catch (error) {
-          console.error("Erreur de chargement des données :", error);
-        }
+      const charger = async () => {
+        await chargerDonnees();
+        if (!actif) return;
       };
 
-      chargerDonnees();
+      void charger();
 
       return () => {
         actif = false;
       };
-    }, [])
+    }, [chargerDonnees])
   );
 
   const rendezVousAVenir = rendezVous.filter(
     (rdv) => dateHeureRendezVous(rdv).getTime() >= Date.now()
   );
-
   const prochainRendezVous = rendezVousAVenir[0];
-
-  const dernierMessageRecu = conversations
-    .flatMap((conversation) =>
-      (conversation.messages ?? [])
-        .filter((message) => !message.envoyeParMoi)
-        .map((message) => ({
-          conversation,
-          message,
-        }))
-    )
-    .sort(
-      (a, b) =>
-        (b.message.dateCreation ?? 0) - (a.message.dateCreation ?? 0)
-    )[0];
 
   const reinitialiserSelection = () => {
     setTypeRdv(null);
@@ -494,6 +640,14 @@ export default function IndexPatientScreen() {
   };
 
   const confirmerRendezVous = async () => {
+    if (!emailPatient) {
+      Alert.alert(
+        "Connexion nécessaire",
+        "Connectez-vous à votre compte patient pour prendre un rendez-vous."
+      );
+      return;
+    }
+
     if (!typeRdv || !medecin || !dateRdv || !heureRdv || !plageRdv) {
       Alert.alert(
         "Information manquante",
@@ -502,45 +656,39 @@ export default function IndexPatientScreen() {
       return;
     }
 
-    const nouveauRendezVous: RendezVous = {
-      type: typeRdv,
-      medecin,
-      lieu: typeRdv === "cabinet" ? lieu ?? "" : "Téléconsultation",
-      date: dateRdv,
-      heure: heureRdv,
-      plageHoraire: plageRdv,
-    };
+    setEnregistrement(true);
 
     try {
-      const sauvegarde = await AsyncStorage.getItem(CLE_RENDEZ_VOUS);
-      const donnees: unknown = sauvegarde ? JSON.parse(sauvegarde) : [];
+      const { error } = await supabase.from("rendez_vous").insert({
+        doctor_email: medecin.email,
+        patient_email: emailPatient,
+        patient_name: nomPatient,
+        doctor_name: `${medecin.nom} — ${medecin.specialite}`,
+        type: typeRdv,
+        date: dateRdv,
+        heure: heureRdv,
+        motif: "Consultation",
+        lieu: typeRdv === "cabinet" ? lieu : "Téléconsultation",
+        presence_confirmee: false,
+      });
 
-      const anciensRendezVous: RendezVous[] = Array.isArray(donnees)
-        ? donnees
-        : donnees
-          ? [donnees as RendezVous]
-          : [];
+      if (error) throw error;
 
-      const listeTriee = trierRendezVous([
-        ...anciensRendezVous,
-        nouveauRendezVous,
-      ]);
-
-      await AsyncStorage.setItem(
-        CLE_RENDEZ_VOUS,
-        JSON.stringify(listeTriee)
-      );
-
-      setRendezVous(listeTriee);
+      await chargerDonnees();
       fermerPopup();
 
       Alert.alert(
         "Rendez-vous confirmé",
-        "Votre rendez-vous a été ajouté à votre espace patient."
+        "Votre rendez-vous est enregistré et apparaîtra dans le planning du médecin."
       );
     } catch (error) {
       console.error("Erreur d’enregistrement du rendez-vous :", error);
-      Alert.alert("Erreur", "Impossible d'enregistrer le rendez-vous.");
+      Alert.alert(
+        "Erreur",
+        "Impossible d'enregistrer le rendez-vous. Vérifiez les colonnes et les règles d'accès de la table rendez_vous dans Supabase."
+      );
+    } finally {
+      setEnregistrement(false);
     }
   };
 
@@ -609,19 +757,15 @@ export default function IndexPatientScreen() {
               <Text style={styles.cardText}>
                 📅 {dateLocale(prochainRendezVous.date)}
               </Text>
-
               <Text style={styles.cardText}>
-                🕒{" "}
-                {prochainRendezVous.plageHoraire ??
-                  `À partir de ${prochainRendezVous.heure}`}
+                🕒 À partir de {prochainRendezVous.heure}
               </Text>
-
               <Text style={styles.cardText}>
-                👨⚕️ {prochainRendezVous.medecin}
+                👨‍⚕️ {prochainRendezVous.doctor_name}
               </Text>
 
               {prochainRendezVous.type === "cabinet" &&
-                !!prochainRendezVous.lieu && (
+                prochainRendezVous.lieu && (
                   <Text style={styles.cardText}>
                     📍 {prochainRendezVous.lieu}
                   </Text>
@@ -658,30 +802,34 @@ export default function IndexPatientScreen() {
         >
           <Text style={styles.cardTitle}>💬 Messagerie</Text>
 
-          {dernierMessageRecu ? (
+          {dernierMessage ? (
             <View style={styles.messagePreview}>
               <View style={styles.messagePreviewHeader}>
                 <View style={styles.messageDoctor}>
                   <Text style={styles.messageDoctorName}>
-                    {dernierMessageRecu.conversation.nom}
+                    {dernierMessage.nom}
                   </Text>
                   <Text style={styles.messageSpecialty}>
-                    {dernierMessageRecu.conversation.specialite}
+                    {dernierMessage.specialite}
                   </Text>
                 </View>
 
-                {dernierMessageRecu.conversation.doitRepondre && (
-                  <View style={styles.messageUnreadDot} />
+                {dernierMessage.nonLu && (
+                  <View
+                    style={styles.messageUnreadDot}
+                    accessibilityLabel="Message non lu"
+                  />
                 )}
               </View>
 
               <Text style={styles.messagePreviewText} numberOfLines={2}>
-                {dernierMessageRecu.message.texte}
+                {dernierMessage.texte}
               </Text>
+              <Text style={styles.messageTime}>{dernierMessage.heure}</Text>
 
-              <Text style={styles.messageTime}>
-                {dernierMessageRecu.message.heure}
-              </Text>
+              {dernierMessage.nonLu && (
+                <Text style={styles.unreadLabel}>Nouveau message non lu</Text>
+              )}
             </View>
           ) : (
             <Text style={styles.cardText}>
@@ -794,16 +942,19 @@ export default function IndexPatientScreen() {
 
                   <Text style={styles.fieldTitle}>Médecin</Text>
 
-                  {MEDECINS.map((nom) => (
+                  {MEDECINS.map((item) => (
                     <Pressable
-                      key={nom}
+                      key={item.id}
                       style={[
                         styles.optionButton,
-                        medecin === nom && styles.optionSelected,
+                        medecin?.id === item.id && styles.optionSelected,
                       ]}
-                      onPress={() => setMedecin(nom)}
+                      onPress={() => setMedecin(item)}
                     >
-                      <Text style={styles.optionText}>{nom}</Text>
+                      <Text style={styles.doctorOptionName}>{item.nom}</Text>
+                      <Text style={styles.doctorOptionSpecialty}>
+                        {item.specialite}
+                      </Text>
                     </Pressable>
                   ))}
 
@@ -889,7 +1040,6 @@ export default function IndexPatientScreen() {
               {step === 4 && (
                 <>
                   <Text style={styles.modalTitle}>Choisir un horaire</Text>
-
                   <Text style={styles.modalDescription}>
                     {dateRdv
                       ? `Créneaux disponibles le ${dateLocale(dateRdv)}`
@@ -969,8 +1119,12 @@ export default function IndexPatientScreen() {
                         ? "Au cabinet"
                         : "Téléconsultation"}
                     </Text>
-
-                    <Text style={styles.summaryText}>Médecin : {medecin}</Text>
+                    <Text style={styles.summaryText}>
+                      Médecin : {medecin?.nom}
+                    </Text>
+                    <Text style={styles.summaryText}>
+                      Spécialité : {medecin?.specialite}
+                    </Text>
 
                     {typeRdv === "cabinet" && (
                       <Text style={styles.summaryText}>Lieu : {lieu}</Text>
@@ -979,16 +1133,21 @@ export default function IndexPatientScreen() {
                     <Text style={styles.summaryText}>
                       Date : {dateRdv ? dateLocale(dateRdv) : ""}
                     </Text>
-
                     <Text style={styles.summaryText}>Horaire : {plageRdv}</Text>
                   </View>
 
                   <TouchableOpacity
-                    style={styles.confirmButton}
-                    onPress={confirmerRendezVous}
+                    disabled={enregistrement}
+                    style={[
+                      styles.confirmButton,
+                      enregistrement && styles.confirmButtonDisabled,
+                    ]}
+                    onPress={() => void confirmerRendezVous()}
                   >
                     <Text style={styles.confirmButtonText}>
-                      Confirmer le rendez-vous
+                      {enregistrement
+                        ? "Enregistrement…"
+                        : "Confirmer le rendez-vous"}
                     </Text>
                   </TouchableOpacity>
                 </>
@@ -1194,6 +1353,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#168BFF",
     marginLeft: 10,
   },
+  unreadLabel: {
+    color: "#147D8C",
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 5,
+  },
   openMessages: {
     color: "#147D8C",
     fontWeight: "600",
@@ -1267,6 +1432,16 @@ const styles = StyleSheet.create({
   optionText: {
     fontSize: 16,
     color: "#18324A",
+  },
+  doctorOptionName: {
+    color: "#18324A",
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  doctorOptionSpecialty: {
+    color: "#147D8C",
+    fontSize: 13,
+    marginTop: 5,
   },
   slotsContainer: {
     flexDirection: "row",

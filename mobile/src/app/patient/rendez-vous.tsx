@@ -196,6 +196,7 @@ export default function RendezVousPatient() {
   const [heureRdv, setHeureRdv] = useState<string | null>(null);
   const [plageRdv, setPlageRdv] = useState<string | null>(null);
   const [creneauxDisponibles, setCreneauxDisponibles] = useState<Creneau[]>([]);
+  const [rdvEnModification, setRdvEnModification] = useState<RendezVous | null>(null);
 
   const chargerRendezVous = useCallback(async () => {
     try {
@@ -310,14 +311,91 @@ export default function RendezVousPatient() {
 
   const ouvrirPopup = () => {
     reinitialiserSelection();
+    setRdvEnModification(null);  
     setStep(1);
     setModalVisible(true);
   };
-
+ 
+  
   const fermerPopup = () => {
     setModalVisible(false);
     setStep(1);
+    setRdvEnModification(null);
     reinitialiserSelection();
+  };
+
+  // Ouvre le popup directement au choix de la date, pour déplacer un rdv.
+  const ouvrirModification = (rdv: RendezVous) => {
+    reinitialiserSelection();
+    setRdvEnModification(rdv);
+    setTypeRdv(rdv.type);
+    setMedecin(
+      MEDECINS.find((m) => m.email === rdv.doctor_email) ?? {
+        nom: rdv.doctor_name,
+        email: rdv.doctor_email,
+      }
+    );
+    setLieu(rdv.lieu);
+    setStep(3);
+    setModalVisible(true);
+  };
+
+  const modifierRendezVous = async () => {
+    if (!rdvEnModification || !emailPatient || !dateRdv || !heureRdv) {
+      Alert.alert("Information manquante", "Choisissez une date et un horaire.");
+      return;
+    }
+
+    setEnregistrement(true);
+
+    try {
+      // La nouvelle date doit être de nouveau confirmée par le patient.
+      const { data, error } = await supabase
+        .from("rendez_vous")
+        .update({
+          date: dateRdv,
+          heure: heureRdv,
+          presence_confirmee: false,
+        })
+        .eq("id", rdvEnModification.id)
+        .eq("patient_email", emailPatient)
+        .select(
+          "id, doctor_email, patient_email, patient_name, doctor_name, type, date, heure, motif, lieu, presence_confirmee"
+        )
+        .single();
+
+      if (error) throw error;
+
+      const rdvModifie = data as RendezVous;
+
+      try {
+        if (rdvEnModification.reminderNotificationId) {
+          await Notifications.cancelScheduledNotificationAsync(
+            rdvEnModification.reminderNotificationId
+          );
+        }
+        rdvModifie.reminderNotificationId = await programmerRappel(rdvModifie);
+      } catch (error) {
+        console.warn("Impossible de reprogrammer le rappel :", error);
+      }
+
+      enregistrerListe(
+        rendezVous.map((item) => (item.id === rdvModifie.id ? rdvModifie : item))
+      );
+      fermerPopup();
+
+      Alert.alert(
+        "Rendez-vous modifié",
+        "Votre nouvel horaire est enregistré. Pensez à confirmer votre présence."
+      );
+
+      void chargerRendezVous();
+    } catch (error) {
+      console.error("Erreur de modification du rendez-vous :", error);
+      Alert.alert("Erreur", "Impossible de modifier le rendez-vous.");
+    } finally {
+      setEnregistrement(false);
+    }
   };
 
   const confirmerRendezVous = async () => {
@@ -550,6 +628,15 @@ export default function RendezVousPatient() {
               )}
 
               <Pressable
+                style={styles.editButton}
+                onPress={() => ouvrirModification(rdv)}
+              >
+                 <Text style={styles.editButtonText}>
+                  Modifier la date et l’heure
+                  </Text>
+              </Pressable>
+
+              <Pressable
                 style={styles.deleteButton}
                 onPress={() => supprimerRendezVous(rdv)}
               >
@@ -587,7 +674,7 @@ export default function RendezVousPatient() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              {step > 1 ? (
+              {step > (rdvEnModification ? 3 : 1) ? (              
                 <Pressable onPress={() => setStep(step - 1)}>
                   <Text style={styles.backText}>‹ Retour</Text>
                 </Pressable>
@@ -852,13 +939,17 @@ export default function RendezVousPatient() {
                       styles.stepButton,
                       enregistrement && styles.stepButtonDisabled,
                     ]}
-                    onPress={() => void confirmerRendezVous()}
+                    onPress={() => void (rdvEnModification ? modifierRendezVous()  : confirmerRendezVous()) }
                   >
                     <Text style={styles.stepButtonText}>
                       {enregistrement
                         ? "Enregistrement…"
-                        : "Confirmer le rendez-vous"}
+                        : rdvEnModification
+                          ? "Confirmer la modification"
+                          : "Confirmer le rendez-vous"}
                     </Text>
+                    
+                    
                   </TouchableOpacity>
                 </>
               )}
@@ -973,6 +1064,22 @@ const styles = StyleSheet.create({
   },
   confirmPresenceButtonText: {
     color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  editButton: {
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: "#147D8C",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 11,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 9,
+  },
+  editButtonText: {
+    color: "#147D8C",
     fontSize: 14,
     fontWeight: "700",
   },

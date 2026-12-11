@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
 import {
   Alert,
@@ -101,20 +101,6 @@ const HEURES_APRES_MIDI = [
 
 const MIN_BPM_SIMULE = 35;
 const MAX_BPM_SIMULE = 220;
-
-function genererBpmAleatoire(): number {
-  const chanceExtreme = Math.random();
-
-  if (chanceExtreme < 0.15) {
-    return Math.floor(Math.random() * 16) + 35;
-  }
-
-  if (chanceExtreme < 0.3) {
-    return Math.floor(Math.random() * 71) + 150;
-  }
-
-  return Math.floor(Math.random() * 41) + 60;
-}
 
 function obtenirEtatBpm(bpm: number) {
   if (bpm < 50) {
@@ -325,7 +311,10 @@ function dateHeureRendezVous(rdv: RendezVous): Date {
   return new Date(annee, mois - 1, jour, heure, minute);
 }
 
-function obtenirMedecin(nom: string, email?: string | null): Medecin | undefined {
+function obtenirMedecin(
+  nom: string,
+  email?: string | null
+): Medecin | undefined {
   const emailNormalise = email?.trim().toLowerCase();
 
   if (emailNormalise) {
@@ -352,7 +341,10 @@ export default function IndexPatientScreen() {
   const [step, setStep] = useState(1);
   const [nomPatient, setNomPatient] = useState("Patient");
   const [emailPatient, setEmailPatient] = useState<string | null>(null);
-  const [bpm, setBpm] = useState(genererBpmAleatoire);
+
+  // BPM simulé : départ à 75 et diminution d'un point chaque seconde.
+  const [bpm, setBpm] = useState(75);
+  const alerteEnvoyee = useRef(false);
 
   const [typeRdv, setTypeRdv] = useState<string | null>(null);
   const [medecin, setMedecin] = useState<Medecin | null>(null);
@@ -367,13 +359,53 @@ export default function IndexPatientScreen() {
     useState<ConversationApercu | null>(null);
   const [enregistrement, setEnregistrement] = useState(false);
 
+  // Le BPM descend de 75 à 28, une unité par seconde.
   useEffect(() => {
     const intervalId = setInterval(() => {
-      setBpm(genererBpmAleatoire());
-    }, 5000);
+      setBpm((valeurActuelle) => Math.max(28, valeurActuelle - 1));
+    }, 1000);
 
     return () => clearInterval(intervalId);
   }, []);
+
+  // Enregistre une seule alerte lorsque le BPM atteint 30 ou moins.
+  useEffect(() => {
+    if (bpm > 30 || alerteEnvoyee.current) return;
+
+    // Le ref évite les doublons lors des rendus suivants.
+    alerteEnvoyee.current = true;
+
+    const envoyerAlerte = async () => {
+      const {
+        data: { user },
+        error: erreurUtilisateur,
+      } = await supabase.auth.getUser();
+
+      if (erreurUtilisateur || !user) {
+        console.error(
+          "Impossible d'identifier le patient pour envoyer l'alerte."
+        );
+        return;
+      }
+
+      const { error } = await supabase.from("alertes_bpm").insert({
+        patient_user_id: user.id,
+        patient_email: user.email,
+        doctor_email: "drmaboul@cardia.com",
+        bpm,
+        message: `Alerte de démonstration : BPM simulé à ${bpm}.`,
+      });
+
+      if (error) {
+        console.error(
+          "Erreur lors de l'envoi de l'alerte :",
+          error.message
+        );
+      }
+    };
+
+    void envoyerAlerte();
+  }, [bpm]);
 
   const chargerDonnees = useCallback(async () => {
     try {
@@ -428,6 +460,7 @@ export default function IndexPatientScreen() {
 
       // L’état de lecture est enregistré par messagerie.tsx dans AsyncStorage.
       let dernieresLectures: Record<string, number> = {};
+
       try {
         const etatBrut = await AsyncStorage.getItem(
           `messageriePatientEtat_${user.id}`
@@ -457,6 +490,7 @@ export default function IndexPatientScreen() {
       }
 
       const dossiersDemo = dossiers ?? [];
+
       if (dossiersDemo.length === 0) {
         setDernierMessage(null);
         return;
@@ -464,10 +498,11 @@ export default function IndexPatientScreen() {
 
       const dossierIds = dossiersDemo.map((dossier) => dossier.id);
 
-      const { data: conversations, error: conversationsError } = await supabase
-        .from("conversations")
-        .select("id, doctor_id, patient_id")
-        .in("patient_id", dossierIds);
+      const { data: conversations, error: conversationsError } =
+        await supabase
+          .from("conversations")
+          .select("id, doctor_id, patient_id")
+          .in("patient_id", dossierIds);
 
       if (conversationsError) {
         console.error(
@@ -479,12 +514,15 @@ export default function IndexPatientScreen() {
       }
 
       const conversationsDemo = conversations ?? [];
+
       if (conversationsDemo.length === 0) {
         setDernierMessage(null);
         return;
       }
 
-      const doctorIds = [...new Set(conversationsDemo.map((item) => item.doctor_id))];
+      const doctorIds = [
+        ...new Set(conversationsDemo.map((item) => item.doctor_id)),
+      ];
 
       const { data: profilsMedecins, error: profilsError } = await supabase
         .from("profiles")
@@ -507,6 +545,7 @@ export default function IndexPatientScreen() {
         if (!profilMedecin.full_name) continue;
 
         const medecinTrouve = obtenirMedecin(profilMedecin.full_name);
+
         if (medecinTrouve) {
           medecinsAutorises.set(profilMedecin.id, medecinTrouve);
         }
@@ -561,6 +600,7 @@ export default function IndexPatientScreen() {
         if (!message || !docteur) return [];
 
         const dateCreation = new Date(message.created_at).getTime();
+
         if (!Number.isFinite(dateCreation)) return [];
 
         return [
@@ -601,6 +641,7 @@ export default function IndexPatientScreen() {
 
       const charger = async () => {
         await chargerDonnees();
+
         if (!actif) return;
       };
 
@@ -615,6 +656,7 @@ export default function IndexPatientScreen() {
   const rendezVousAVenir = rendezVous.filter(
     (rdv) => dateHeureRendezVous(rdv).getTime() >= Date.now()
   );
+
   const prochainRendezVous = rendezVousAVenir[0];
 
   const reinitialiserSelection = () => {
@@ -683,6 +725,7 @@ export default function IndexPatientScreen() {
       );
     } catch (error) {
       console.error("Erreur d’enregistrement du rendez-vous :", error);
+
       Alert.alert(
         "Erreur",
         "Impossible d'enregistrer le rendez-vous. Vérifiez les colonnes et les règles d'accès de la table rendez_vous dans Supabase."
@@ -708,7 +751,7 @@ export default function IndexPatientScreen() {
         <View style={styles.header}>
           <View>
             <Text style={styles.label}>ESPACE PATIENT</Text>
-            <Text style={styles.title}>Bonjour, {nomPatient} 👋</Text>
+            <Text style={styles.title}>Bonjour, {nomPatient}</Text>
           </View>
 
           <TouchableOpacity onPress={() => router.replace("/")}>
@@ -737,7 +780,7 @@ export default function IndexPatientScreen() {
           <JaugeBpm bpm={bpm} />
 
           <Text style={styles.simulationNotice}>
-            Démonstration uniquement : valeur aléatoire, non mesurée.
+            Démonstration uniquement : valeur simulée, non mesurée.
           </Text>
         </View>
 
@@ -761,7 +804,7 @@ export default function IndexPatientScreen() {
                 🕒 À partir de {prochainRendezVous.heure}
               </Text>
               <Text style={styles.cardText}>
-                👨‍⚕️ {prochainRendezVous.doctor_name}
+                👨⚕️ {prochainRendezVous.doctor_name}
               </Text>
 
               {prochainRendezVous.type === "cabinet" &&

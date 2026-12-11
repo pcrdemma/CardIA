@@ -105,22 +105,22 @@ const MAX_BPM_SIMULE = 220;
 
 function obtenirEtatBpm(bpm: number) {
   if (bpm < 50) {
-    return { label: "Très bas — simulation", couleur: "#FF1744" };
+    return { label: "Très bas", couleur: "#FF1744" };
   }
 
   if (bpm < 60) {
-    return { label: "Bas — simulation", couleur: "#FF9100" };
+    return { label: "Bas", couleur: "#FF9100" };
   }
 
   if (bpm <= 100) {
-    return { label: "Plage habituelle — simulation", couleur: "#00C853" };
+    return { label: "Plage habituelle", couleur: "#00C853" };
   }
 
   if (bpm < 150) {
-    return { label: "Élevé — simulation", couleur: "#FF9100" };
+    return { label: "Élevé", couleur: "#FF9100" };
   }
 
-  return { label: "Très élevé — simulation", couleur: "#FF1744" };
+  return { label: "Très élevé", couleur: "#FF1744" };
 }
 
 function creerArcBpm(debutBpm: number, finBpm: number): string {
@@ -785,10 +785,6 @@ export default function IndexPatientScreen() {
           </View>
 
           <JaugeBpm bpm={bpm} />
-
-          <Text style={styles.simulationNotice}>
-            Démonstration uniquement : valeur simulée, non mesurée.
-          </Text>
         </View>
 
         <Text style={styles.sectionTitle}>Mon espace santé</Text>

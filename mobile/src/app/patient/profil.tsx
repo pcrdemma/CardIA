@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
 import CountryPicker, {
   Country,
   CountryCode,
@@ -24,9 +25,25 @@ type Profil = {
   phone_number: string | null;
 };
 
+function obtenirInitiales(nom: string): string {
+  const initiales = nom
+    .trim()
+    .split(/\s+/)
+    .map((mot) => mot[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
+  return initiales || "PA";
+}
+
 export default function ProfilScreen() {
+  const router = useRouter();
   const [chargement, setChargement] = useState(true);
   const [enregistrement, setEnregistrement] = useState(false);
+
+  const [email, setEmail] = useState("");
 
   // Informations enregistrées et affichées sur l’écran
   const [nom, setNom] = useState("");
@@ -63,6 +80,8 @@ export default function ProfilScreen() {
       Alert.alert("Session expirée", "Reconnecte-toi à ton compte.");
       return;
     }
+
+    setEmail(authData.user.email?.trim().toLowerCase() ?? "");
 
     const { data, error } = await supabase
       .from("profiles")
@@ -176,63 +195,121 @@ export default function ProfilScreen() {
     Alert.alert("Succès", "Ton mot de passe a été modifié.");
   };
 
+  const deconnecter = async () => {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      Alert.alert(
+        "Déconnexion impossible",
+        "Réessaie dans quelques instants."
+      );
+      return;
+    }
+
+    router.replace("/");
+  };
+
   if (chargement) {
     return (
-      <SafeAreaView style={styles.loading}>
-        <ActivityIndicator size="large" color="#1976A5" />
-        <Text style={styles.loadingText}>Chargement du profil…</Text>
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.loading}>
+          <ActivityIndicator size="large" color="#188B8B" />
+          <Text style={styles.loadingText}>Chargement du profil…</Text>
+        </View>
       </SafeAreaView>
     );
   }
 
+  const telephoneComplet = telephone
+    ? `${indicatif} ${telephone}`
+    : "Non renseigné";
+
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.title}>Mon profil</Text>
-        <Text style={styles.subtitle}>
-          Consulte et modifie les informations de ton compte.
-        </Text>
+        <Text style={styles.eyebrow}>ESPACE PATIENT</Text>
+        <Text style={styles.pageTitle}>Mon profil</Text>
 
-        {/* Informations affichées en premier */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Mes informations</Text>
+        {/* Carte principale */}
+        <View style={styles.profileCard}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{obtenirInitiales(nom)}</Text>
+          </View>
 
-          <Text style={styles.infoLabel}>Prénom et Nom</Text>
-          <Text style={styles.infoValue}>
-            {nom || "Non renseigné"}
-          </Text>
-
-          <Text style={styles.infoLabel}>Téléphone</Text>
-          <Text style={styles.infoValue}>
-            {telephone
-              ? `${indicatif} ${telephone}`
-              : "Non renseigné"}
-          </Text>
-
-          <TouchableOpacity
-            style={styles.button}
-            onPress={ouvrirPopupInfos}
-          >
-            <Text style={styles.buttonText}>Modifier mes informations</Text>
-          </TouchableOpacity>
+          <Text style={styles.name}>{nom || "Nom non renseigné"}</Text>
+          <Text style={styles.specialty}>{telephoneComplet}</Text>
+          <View style={styles.roleBadge}>
+            <Text style={styles.roleText}>Patient</Text>
+          </View>
         </View>
 
-        <CarteConsentement />
+        {/* Informations du compte */}
+        <Text style={styles.sectionTitle}>Informations du compte</Text>
 
-        {/* Changement de mot de passe en dessous */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Mot de passe</Text>
-          <Text style={styles.infoText}>
-            Tu peux modifier le mot de passe de ton compte.
-          </Text>
+        <View style={styles.infoCard}>
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Prénom et Nom</Text>
+            <Text style={styles.infoValue}>{nom || "Non renseigné"}</Text>
+          </View>
 
-          <TouchableOpacity
-            style={styles.button}
-            onPress={() => setPopupMotDePasseVisible(true)}
-          >
-            <Text style={styles.buttonText}>Changer le mot de passe</Text>
-          </TouchableOpacity>
+          <View style={styles.separator} />
+
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Adresse courriel</Text>
+            <Text style={styles.infoValue}>
+              {email || "Adresse courriel non disponible"}
+            </Text>
+          </View>
+
+          <View style={styles.separator} />
+
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Téléphone</Text>
+            <Text style={styles.infoValue}>{telephoneComplet}</Text>
+          </View>
         </View>
+
+        <TouchableOpacity
+          style={styles.primaryButton}
+          onPress={ouvrirPopupInfos}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.primaryButtonText}>
+            Modifier mes informations
+          </Text>
+        </TouchableOpacity>
+
+        <View style={styles.consentWrapper}>
+          <CarteConsentement />
+        </View>
+
+        {/* Mot de passe */}
+        <Text style={styles.sectionTitle}>Sécurité</Text>
+
+        <View style={styles.infoCard}>
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Mot de passe</Text>
+            <Text style={styles.infoValue}>••••••••</Text>
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={styles.secondaryButton}
+          onPress={() => setPopupMotDePasseVisible(true)}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.secondaryButtonText}>
+            Changer le mot de passe
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.logoutButton}
+          onPress={() => void deconnecter()}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.logoutButtonText}>Se déconnecter</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       {/* Popup des informations */}
@@ -366,70 +443,165 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#F4F8FB",
   },
+  container: {
+    flexGrow: 1,
+    padding: 22,
+    backgroundColor: "#F4F8FB",
+  },
   loading: {
     flex: 1,
-    alignItems: "center",
     justifyContent: "center",
+    alignItems: "center",
+    padding: 24,
     backgroundColor: "#F4F8FB",
   },
   loadingText: {
     marginTop: 12,
     color: "#687786",
-    fontSize: 14,
+    fontSize: 15,
   },
-  container: {
-    paddingHorizontal: 22,
-    paddingTop: 16,
-    paddingBottom: 36,
-  },
-
-  title: {
-    color: "#17324D",
-    fontSize: 27,
+  eyebrow: {
+    color: "#188B8B",
+    fontSize: 12,
     fontWeight: "700",
   },
-  subtitle: {
-    color: "#687786",
-    fontSize: 14,
-    lineHeight: 21,
-    marginTop: 7,
-    marginBottom: 21,
+  pageTitle: {
+    color: "#17324D",
+    fontSize: 26,
+    fontWeight: "700",
+    marginTop: 5,
+    marginBottom: 20,
   },
 
-  card: {
+  // Carte principale
+  profileCard: {
+    alignItems: "center",
     backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 18,
-    marginBottom: 13,
+    borderRadius: 18,
+    padding: 24,
+    marginBottom: 26,
     borderWidth: 1,
     borderColor: "#E6EDF2",
   },
-  cardTitle: {
-    color: "#17324D",
-    fontSize: 17,
+  avatar: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#DFF1F0",
+    marginBottom: 14,
+  },
+  avatarText: {
+    color: "#147D8C",
+    fontSize: 25,
     fontWeight: "700",
-    marginBottom: 17,
+  },
+  name: {
+    color: "#17324D",
+    fontSize: 22,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  specialty: {
+    color: "#687786",
+    fontSize: 15,
+    marginTop: 5,
+  },
+  roleBadge: {
+    backgroundColor: "#E8F5F4",
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 20,
+    marginTop: 13,
+  },
+  roleText: {
+    color: "#147D8C",
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "capitalize",
+  },
+
+  // Sections
+  sectionTitle: {
+    color: "#17324D",
+    fontSize: 18,
+    fontWeight: "700",
+    marginBottom: 12,
+  },
+  infoCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: "#E6EDF2",
+  },
+  infoRow: {
+    paddingVertical: 15,
   },
   infoLabel: {
-    color: "#82909C",
+    color: "#82909B",
     fontSize: 12,
-    fontWeight: "600",
     marginBottom: 5,
   },
   infoValue: {
     color: "#17324D",
     fontSize: 15,
-    fontWeight: "500",
-    marginBottom: 15,
+    fontWeight: "600",
   },
-  infoText: {
-    color: "#687786",
-    fontSize: 14,
-    lineHeight: 21,
-    marginTop: -7,
-    marginBottom: 16,
+  separator: {
+    height: 1,
+    backgroundColor: "#EEF2F5",
+  },
+  consentWrapper: {
+    marginTop: 20,
+    marginBottom: 6,
   },
 
+  // Boutons de la page
+  primaryButton: {
+    alignItems: "center",
+    backgroundColor: "#188B8B",
+    borderRadius: 12,
+    padding: 15,
+    marginTop: 16,
+  },
+  primaryButtonText: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  secondaryButton: {
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#188B8B",
+    padding: 15,
+    marginTop: 16,
+  },
+  secondaryButtonText: {
+    color: "#188B8B",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  logoutButton: {
+    alignItems: "center",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E7B9B7",
+    padding: 15,
+    marginTop: 24,
+    marginBottom: 20,
+  },
+  logoutButtonText: {
+    color: "#C94E49",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+
+  // Popups
   button: {
     minHeight: 48,
     alignItems: "center",
@@ -447,7 +619,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     textAlign: "center",
   },
-
   overlay: {
     flex: 1,
     justifyContent: "center",
@@ -486,7 +657,6 @@ const styles = StyleSheet.create({
     color: "#17324D",
     fontSize: 14,
   },
-
   phoneRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -506,7 +676,6 @@ const styles = StyleSheet.create({
     flex: 1,
     marginBottom: 0,
   },
-
   cancelButton: {
     minHeight: 43,
     alignItems: "center",

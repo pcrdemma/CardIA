@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useFocusEffect, useRouter } from "expo-router";
 import {
   ActivityIndicator,
@@ -11,7 +11,14 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
+import AlerteRythmeBas, { PointBpm } from "../../components/AlerteRythmeBas";
 import { Patient, usePatients } from "../../data/patientsStore";
+
+type AlerteBpm = {
+  patientUserId: string;
+  nomPatient: string;
+  evolution: PointBpm[];
+};
 
 type RendezVousResume = {
   patient_name: string;
@@ -134,6 +141,9 @@ export default function IndexMedecinScreen() {
   const [dernierMessage, setDernierMessage] =
     useState<DernierMessageResume | null>(null);
   const [chargementAccueil, setChargementAccueil] = useState(true);
+  const [alerte, setAlerte] = useState<AlerteBpm | null>(null);
+  const dejaAlertes = useRef<Set<number>>(new Set());
+  const estDrMaboul = emailMedecin === "drmaboul@cardia.com";
 
   const chargerAccueil = useCallback(async () => {
     setChargementAccueil(true);
@@ -293,6 +303,89 @@ export default function IndexMedecinScreen() {
       void rechargerPatients();
     }, [chargerAccueil, rechargerPatients])
   );
+
+  useEffect(() => {
+    if (!estDrMaboul) return;
+
+    let actif = true;
+
+    const afficherAlerte = async (ligne: {
+      id: number;
+      patient_user_id: string;
+      patient_email?: string | null;
+      bpm: number;
+      created_at: string;
+    }) => {
+      if (dejaAlertes.current.has(ligne.id)) return;
+      dejaAlertes.current.add(ligne.id);
+
+      const [{ data: profil }, { data: evolutionRows }] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("full_name")
+          .eq("id", ligne.patient_user_id)
+          .maybeSingle(),
+        supabase
+          .from("alertes_bpm")
+          .select("bpm, created_at")
+          .eq("patient_user_id", ligne.patient_user_id)
+          .order("created_at", { ascending: false })
+          .limit(6),
+      ]);
+
+      if (!actif) return;
+
+      setAlerte({
+        patientUserId: ligne.patient_user_id,
+        nomPatient: profil?.full_name || ligne.patient_email || "Patient",
+        evolution: (evolutionRows ?? []).reverse() as PointBpm[],
+      });
+    };
+
+    const chargerDerniereAlerte = async () => {
+      const { data } = await supabase
+        .from("alertes_bpm")
+        .select("id, patient_user_id, patient_email, bpm, created_at")
+        .eq("doctor_email", "drmaboul@cardia.com")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (!actif || !data || Number(data.bpm) > 30) return;
+      // Rejouer la dernière alerte au démarrage, même si elle date de plus de 10 minutes.
+      await afficherAlerte(data as typeof data & { id: number });
+    };
+
+    const canal = supabase
+      .channel("alertes-bpm-maboul")
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "alertes_bpm",
+          filter: "doctor_email=eq.drmaboul@cardia.com",
+        },
+        (payload) => {
+          const ligne = payload.new as {
+            id: number;
+            patient_user_id: string;
+            patient_email?: string | null;
+            bpm: number;
+            created_at: string;
+          };
+          if (Number(ligne.bpm) <= 30) void afficherAlerte(ligne);
+        }
+      )
+      .subscribe();
+
+    void chargerDerniereAlerte();
+
+    return () => {
+      actif = false;
+      void supabase.removeChannel(canal);
+    };
+  }, [estDrMaboul]);
 
   const deconnecter = async () => {
     const { error } = await supabase.auth.signOut();
@@ -498,6 +591,16 @@ export default function IndexMedecinScreen() {
           <Text style={styles.cardLink}>Voir mon profil ›</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      <AlerteRythmeBas
+        visible={alerte !== null}
+        nomPatient={alerte?.nomPatient ?? "Patient"}
+        patientUserId={alerte?.patientUserId}
+        evolution={alerte?.evolution ?? []}
+        emailMedecin={emailMedecin}
+        onFermer={() => setAlerte(null)}
+        onAccesAutorise={() => {}}
+      />
     </SafeAreaView>
   );
 }

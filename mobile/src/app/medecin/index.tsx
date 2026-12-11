@@ -454,6 +454,11 @@ export default function IndexMedecinScreen() {
 
   const dernierPatient = trouverDernierPatient(patients);
   const patientProchainRdv = trouverPatientProchainRdv(patients);
+  const nbEnAlerte = patients.filter((patient) => patient.statut === "alerte").length;
+  const nbASurveiller = patients.filter(
+    (patient) => patient.statut === "surveiller"
+  ).length;
+  const nbStables = patients.filter((patient) => patient.statut === "stable").length;
 
   return (
     <SafeAreaView style={styles.safeArea} edges={["top"]}>
@@ -474,12 +479,47 @@ export default function IndexMedecinScreen() {
           activeOpacity={0.8}
           onPress={() => ouvrirPage("/medecin/patients")}
         >
-          <Text style={styles.alertTitle}>🔔 Alertes</Text>
-          <Text style={styles.alertText}>
-            {chargementPatients
-              ? "Chargement des patients…"
-              : `${patients.length} patient(s) dans votre liste.`}
-          </Text>
+          <Text style={styles.alertTitle}>Résumé des patients</Text>
+
+          {chargementPatients ? (
+            <ActivityIndicator color="#188B8B" />
+          ) : (
+            <>
+              <Text style={styles.alertText}>
+                {patients.length} patient(s) suivi(s)
+              </Text>
+
+              <View style={styles.resumeStatuts}>
+                <View style={[styles.statutBadge, styles.badgeAlerte]}>
+                  <Text style={[styles.statutNombre, { color: "#C0392B" }]}>
+                    {nbEnAlerte}
+                  </Text>
+                  <Text style={[styles.statutLibelle, { color: "#C0392B" }]}>
+                    En alerte
+                  </Text>
+                </View>
+
+                <View style={[styles.statutBadge, styles.badgeSurveiller]}>
+                  <Text style={[styles.statutNombre, { color: "#B9770E" }]}>
+                    {nbASurveiller}
+                  </Text>
+                  <Text style={[styles.statutLibelle, { color: "#B9770E" }]}>
+                    À surveiller
+                  </Text>
+                </View>
+
+                <View style={[styles.statutBadge, styles.badgeStable]}>
+                  <Text style={[styles.statutNombre, { color: "#188B8B" }]}>
+                    {nbStables}
+                  </Text>
+                  <Text style={[styles.statutLibelle, { color: "#188B8B" }]}>
+                    Stables
+                  </Text>
+                </View>
+              </View>
+            </>
+          )}
+
           <Text style={styles.cardLink}>Voir les patients ›</Text>
         </TouchableOpacity>
 
@@ -548,8 +588,8 @@ export default function IndexMedecinScreen() {
               <Text style={styles.cardText}>
                 {dernierPatient.derniere_consultation
                   ? `Dernière consultation : ${afficherDate(
-                      dernierPatient.derniere_consultation
-                    )}`
+                    dernierPatient.derniere_consultation
+                  )}`
                   : dernierPatient.pathologie || "Patient suivi"}
               </Text>
             </>
@@ -586,8 +626,8 @@ export default function IndexMedecinScreen() {
               <Text style={styles.cardText}>
                 {dernierPatient.derniere_consultation
                   ? `Dernière consultation : ${afficherDate(
-                      dernierPatient.derniere_consultation
-                    )}`
+                    dernierPatient.derniere_consultation
+                  )}`
                   : "Consultez les dossiers de vos patients."}
               </Text>
             </>
@@ -765,5 +805,37 @@ const styles = StyleSheet.create({
     color: "#188B8B",
     fontWeight: "700",
     marginTop: 12,
+  },
+  resumeStatuts: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 12,
+  },
+  statutBadge: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+  },
+  badgeAlerte: {
+    backgroundColor: "#FDECEA",
+  },
+  badgeSurveiller: {
+    backgroundColor: "#FEF5E7",
+  },
+  badgeStable: {
+    backgroundColor: "#E7F4F4",
+  },
+  statutNombre: {
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  statutLibelle: {
+    fontSize: 11,
+    fontWeight: "600",
+    textAlign: "center",
+    marginTop: 2,
   },
 });

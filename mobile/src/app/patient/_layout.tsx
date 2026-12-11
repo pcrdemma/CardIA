@@ -1,7 +1,50 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, View } from "react-native";
+import ConsentementAlertes from "../../components/ConsentementAltertes";
+import { lireConsentementAlertes } from "../../lib/consentement";
 
 export default function PatientLayout() {
+  const [etat, setEtat] = useState<"chargement" | "a_demander" | "ok">(
+    "chargement"
+  );
+
+  useEffect(() => {
+    const verifier = async () => {
+      try {
+        const consentement = await lireConsentementAlertes();
+        setEtat(consentement === "non_repondu" ? "a_demander" : "ok");
+      } catch (error) {
+        // En cas d'erreur on laisse entrer : la règle Supabase bloquera
+        // de toute façon l'envoi d'alertes sans consentement.
+        console.error("Erreur de lecture du consentement :", error);
+        setEtat("ok");
+      }
+    };
+
+    void verifier();
+  }, []);
+
+  if (etat === "chargement") {
+    return (
+      <View
+        style={{
+          flex: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: "#F4F8FB",
+        }}
+      >
+        <ActivityIndicator color="#188B8B" />
+      </View>
+    );
+  }
+
+  if (etat === "a_demander") {
+    return <ConsentementAlertes onTermine={() => setEtat("ok")} />;
+  }
+  
   return (
     <Tabs
       screenOptions={{

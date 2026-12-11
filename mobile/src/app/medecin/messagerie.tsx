@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -11,36 +12,33 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { supabase } from "../../lib/supabase";
+import {
+  Patient as PatientDossier,
+  usePatients,
+} from "../../data/patientsStore";
 
-const CLE_CONVERSATIONS = "conversationsMedecinSophieMartin";
-const CLE_CONVERSATIONS_SUPPRIMEES = "conversationsMedecinSophieMartinSupprimees";
+type Patient = {
+  id: string;
+  nom: string;
+  info: string;
+};
 
 type Message = {
   id: string;
   texte: string;
   heure: string;
-  envoyeParMoi: boolean; // true = envoyé par Dr. Martin
+  envoyeParMoi: boolean;
   dateCreation: number;
 };
 
-type Patient = {
+type Conversation = {
   id: string;
+  patientId: string;
   nom: string;
-  info: string; // ex: "58 ans · Hypertension"
-};
-
-type Conversation = Patient & {
+  info: string;
   messages: Message[];
 };
-
-const PATIENTS: Patient[] = [
-  { id: "1", nom: "Jean Dupont", info: "62 ans · Hypertension" },
-  { id: "2", nom: "Marie Lefèvre", info: "54 ans · Arythmie" },
-  { id: "3", nom: "Lucas Moreau", info: "47 ans · Post-infarctus" },
-  { id: "4", nom: "Amina Benali", info: "68 ans · Insuffisance cardiaque" },
-  { id: "5", nom: "Paul Girard", info: "59 ans · Suivi pacemaker" },
-];
 
 function obtenirInitiales(nom: string) {
   return nom
@@ -51,128 +49,186 @@ function obtenirInitiales(nom: string) {
     .toUpperCase();
 }
 
-function creerConversationsInitiales(): Conversation[] {
-  const maintenant = Date.now();
+function convertirPatient(patient: PatientDossier): Patient {
+  const details = [
+    patient.age ? `${patient.age} ans` : null,
+    patient.pathologie || null,
+  ].filter(Boolean);
 
-  return [
-    {
-      ...PATIENTS[0],
-      messages: [
-        {
-          id: "initial-1",
-          texte: "Bonjour, comment vous sentez-vous aujourd’hui ?",
-          heure: "09:30",
-          envoyeParMoi: true,
-          dateCreation: maintenant - 3 * 60 * 60 * 1000,
-        },
-        {
-          id: "initial-2",
-          texte: "Bonjour Docteure, j’aimerais vous poser une question.",
-          heure: "09:32",
-          envoyeParMoi: false,
-          dateCreation: maintenant - 2 * 60 * 60 * 1000,
-        },
-      ],
-    },
-    {
-      ...PATIENTS[1],
-      messages: [
-        {
-          id: "initial-3",
-          texte: "Vos derniers résultats d’ECG sont rassurants.",
-          heure: "Hier",
-          envoyeParMoi: true,
-          dateCreation: maintenant - 24 * 60 * 60 * 1000,
-        },
-      ],
-    },
-    {
-      ...PATIENTS[3],
-      messages: [
-        {
-          id: "initial-4",
-          texte: "J’ai pris du poids cette semaine, dois-je m’inquiéter ?",
-          heure: "08:45",
-          envoyeParMoi: false,
-          dateCreation: maintenant - 5 * 60 * 60 * 1000,
-        },
-      ],
-    },
-  ];
+  return {
+    id: patient.id,
+    nom: patient.nom,
+    info: details.join(" · ") || "Informations non renseignées",
+  };
 }
 
-// Une réponse est attendue si le dernier message vient du patient
-function doitRepondre(conversation: Conversation) {
-  const dernier = conversation.messages[conversation.messages.length - 1];
-  return !!dernier && !dernier.envoyeParMoi;
+function formaterHeure(dateTexte: string) {
+  const date = new Date(dateTexte);
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  return date.toLocaleTimeString("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 export default function MessagerieScreen() {
+  const {
+    patients: patientsDossier,
+    chargement: chargementPatients,
+    erreur: erreurPatients,
+  } = usePatients();
+
+  const patients = useMemo(
+    () => patientsDossier.map(convertirPatient),
+    [patientsDossier]
+  );
+
+  const [doctorId, setDoctorId] = useState<string | null>(null);
+  const [chargementCompte, setChargementCompte] = useState(true);
   const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [conversationsSupprimees, setConversationsSupprimees] = useState<
-    Conversation[]
-  >([]);
   const [donneesChargees, setDonneesChargees] = useState(false);
+  const [erreurChargement, setErreurChargement] = useState("");
   const [patientSelectionneId, setPatientSelectionneId] = useState<
     string | null
   >(null);
   const [recherche, setRecherche] = useState("");
   const [texte, setTexte] = useState("");
+  const [envoiEnCours, setEnvoiEnCours] = useState(false);
 
+  // Récupère l’identifiant du médecin connecté.
   useEffect(() => {
-    const chargerConversations = async () => {
-      try {
-        const [sauvegarde, sauvegardeCorbeille] = await Promise.all([
-          AsyncStorage.getItem(CLE_CONVERSATIONS),
-          AsyncStorage.getItem(CLE_CONVERSATIONS_SUPPRIMEES),
-        ]);
+    let actif = true;
 
-        if (sauvegarde) {
-          const donnees: unknown = JSON.parse(sauvegarde);
-          setConversations(
-            Array.isArray(donnees)
-              ? (donnees as Conversation[])
-              : creerConversationsInitiales()
-          );
-        } else {
-          setConversations(creerConversationsInitiales());
-        }
+    async function chargerCompte() {
+      const { data, error } = await supabase.auth.getUser();
 
-        if (sauvegardeCorbeille) {
-          const donneesCorbeille: unknown = JSON.parse(sauvegardeCorbeille);
-          setConversationsSupprimees(
-            Array.isArray(donneesCorbeille)
-              ? (donneesCorbeille as Conversation[])
-              : []
-          );
-        } else {
-          setConversationsSupprimees([]);
-        }
-      } catch (error) {
-        console.error("Erreur de chargement des conversations :", error);
-        setConversations(creerConversationsInitiales());
-        setConversationsSupprimees([]);
-      } finally {
-        setDonneesChargees(true);
+      if (!actif) return;
+
+      if (error || !data.user) {
+        setDoctorId(null);
+      } else {
+        setDoctorId(data.user.id);
       }
-    };
 
-    chargerConversations();
+      setChargementCompte(false);
+    }
+
+    void chargerCompte();
+
+    return () => {
+      actif = false;
+    };
   }, []);
 
+  // Charge les conversations et leurs messages depuis Supabase.
   useEffect(() => {
-    if (!donneesChargees) return;
+    if (!doctorId || chargementPatients) return;
 
-    Promise.all([
-      AsyncStorage.setItem(CLE_CONVERSATIONS, JSON.stringify(conversations)),
-      AsyncStorage.setItem(
-        CLE_CONVERSATIONS_SUPPRIMEES,
-        JSON.stringify(conversationsSupprimees)
-      ),
-    ]).catch((error) => {
-      console.error("Erreur de sauvegarde des conversations :", error);
-    });
-  }, [conversations, conversationsSupprimees, donneesChargees]);
+    let actif = true;
+
+    async function chargerConversations() {
+      setDonneesChargees(false);
+      setErreurChargement("");
+
+      const { data: conversationsDb, error: erreurConversations } =
+        await supabase
+          .from("conversations")
+          .select("id, patient_id")
+          .eq("doctor_id", doctorId);
+
+      if (erreurConversations) {
+        console.error(
+          "Erreur de chargement des conversations :",
+          erreurConversations
+        );
+
+        if (actif) {
+          setConversations([]);
+          setErreurChargement(erreurConversations.message);
+          setDonneesChargees(true);
+        }
+
+        return;
+      }
+
+      const lignesConversations = conversationsDb ?? [];
+      const idsConversations = lignesConversations.map((ligne) => ligne.id);
+
+      let messagesDb: {
+        id: string;
+        conversation_id: string;
+        sender_role: string;
+        texte: string;
+        created_at: string;
+      }[] = [];
+
+      if (idsConversations.length > 0) {
+        const { data, error } = await supabase
+          .from("messages")
+          .select("id, conversation_id, sender_role, texte, created_at")
+          .in("conversation_id", idsConversations)
+          .order("created_at", { ascending: true });
+
+        if (error) {
+          console.error("Erreur de chargement des messages :", error);
+
+          if (actif) {
+            setConversations([]);
+            setErreurChargement(error.message);
+            setDonneesChargees(true);
+          }
+
+          return;
+        }
+
+        messagesDb = data ?? [];
+      }
+
+      if (!actif) return;
+
+      const resultat: Conversation[] = lignesConversations.flatMap(
+        (ligne): Conversation[] => {
+          const patient = patients.find(
+            (item) => item.id === ligne.patient_id
+          );
+
+          // N’affiche que les conversations liées aux patients chargés pour ce médecin.
+          if (!patient) return [];
+
+          const messages: Message[] = messagesDb
+            .filter((message) => message.conversation_id === ligne.id)
+            .map((message) => ({
+              id: message.id,
+              texte: message.texte,
+              heure: formaterHeure(message.created_at),
+              envoyeParMoi: message.sender_role === "doctor",
+              dateCreation: new Date(message.created_at).getTime(),
+            }));
+
+          return [
+            {
+              id: ligne.id,
+              patientId: ligne.patient_id,
+              nom: patient.nom,
+              info: patient.info,
+              messages,
+            },
+          ];
+        }
+      );
+
+      setConversations(resultat);
+      setDonneesChargees(true);
+    }
+
+    void chargerConversations();
+
+    return () => {
+      actif = false;
+    };
+  }, [doctorId, chargementPatients, patients]);
 
   const patientSelectionne = conversations.find(
     (conversation) => conversation.id === patientSelectionneId
@@ -180,7 +236,7 @@ export default function MessagerieScreen() {
 
   const terme = recherche.trim().toLowerCase();
 
-  const patientsFiltres = PATIENTS.filter((patient) =>
+  const patientsFiltres = patients.filter((patient) =>
     `${patient.nom} ${patient.info}`.toLowerCase().includes(terme)
   );
 
@@ -188,88 +244,99 @@ export default function MessagerieScreen() {
     `${conversation.nom} ${conversation.info}`.toLowerCase().includes(terme)
   );
 
-  const ouvrirConversation = (patient: Patient) => {
-    const conversationExiste = conversations.some(
-      (conversation) => conversation.id === patient.id
+  // Ouvre une conversation existante ou en crée une dans Supabase.
+  const ouvrirConversation = async (patient: Patient) => {
+    if (!doctorId) return;
+
+    let conversation = conversations.find(
+      (item) => item.patientId === patient.id
     );
 
-    if (!conversationExiste) {
-      // Si le patient est dans la corbeille, on le restaure avec son historique
-      const dansCorbeille = conversationsSupprimees.find(
-        (conversation) => conversation.id === patient.id
-      );
+    if (!conversation) {
+      const { data, error } = await supabase
+        .from("conversations")
+        .insert({
+          doctor_id: doctorId,
+          patient_id: patient.id,
+        })
+        .select("id, patient_id")
+        .single();
 
-      if (dansCorbeille) {
-        setConversations((liste) => [...liste, dansCorbeille]);
-        setConversationsSupprimees((liste) =>
-          liste.filter((item) => item.id !== patient.id)
-        );
+      if (error) {
+        // Peut arriver si la conversation existe déjà (contrainte unique).
+        const { data: existante, error: erreurRecherche } = await supabase
+          .from("conversations")
+          .select("id, patient_id")
+          .eq("doctor_id", doctorId)
+          .eq("patient_id", patient.id)
+          .maybeSingle();
+
+        if (erreurRecherche || !existante) {
+          console.error("Erreur d’ouverture de la conversation :", error);
+          Alert.alert("Erreur", error.message);
+          return;
+        }
+
+        conversation = {
+          id: existante.id,
+          patientId: existante.patient_id,
+          nom: patient.nom,
+          info: patient.info,
+          messages: [],
+        };
       } else {
-        setConversations((liste) => [...liste, { ...patient, messages: [] }]);
+        conversation = {
+          id: data.id,
+          patientId: data.patient_id,
+          nom: patient.nom,
+          info: patient.info,
+          messages: [],
+        };
       }
+
+      setConversations((liste) =>
+        liste.some((item) => item.id === conversation!.id)
+          ? liste
+          : [...liste, conversation!]
+      );
     }
 
-    setPatientSelectionneId(patient.id);
+    setPatientSelectionneId(conversation.id);
     setRecherche("");
   };
 
-  const supprimerConversation = (conversation: Conversation) => {
-    Alert.alert(
-      "Mettre dans la corbeille",
-      `La conversation avec ${conversation.nom} pourra être restaurée plus tard.`,
-      [
-        { text: "Annuler", style: "cancel" },
-        {
-          text: "Supprimer",
-          style: "destructive",
-          onPress: () => {
-            setConversations((liste) =>
-              liste.filter((item) => item.id !== conversation.id)
-            );
-
-            setConversationsSupprimees((liste) => {
-              const sansDoublon = liste.filter(
-                (item) => item.id !== conversation.id
-              );
-              return [...sansDoublon, conversation];
-            });
-
-            if (patientSelectionneId === conversation.id) {
-              setPatientSelectionneId(null);
-            }
-          },
-        },
-      ]
-    );
-  };
-
-  const restaurerConversation = (conversation: Conversation) => {
-    setConversations((liste) => {
-      const existeDeja = liste.some((item) => item.id === conversation.id);
-      return existeDeja ? liste : [...liste, conversation];
-    });
-
-    setConversationsSupprimees((liste) =>
-      liste.filter((item) => item.id !== conversation.id)
-    );
-  };
-
-  const envoyerMessage = () => {
+  // Enregistre le message dans Supabase puis l’ajoute à l’écran.
+  const envoyerMessage = async () => {
     const messageNettoye = texte.trim();
 
-    if (!messageNettoye || !patientSelectionne) return;
+    if (!messageNettoye || !patientSelectionne || envoiEnCours) return;
 
-    const dateEnvoi = new Date();
+    setEnvoiEnCours(true);
+
+    const { data, error } = await supabase
+      .from("messages")
+      .insert({
+        conversation_id: patientSelectionne.id,
+        sender_role: "doctor",
+        texte: messageNettoye,
+      })
+      .select("id, texte, created_at, sender_role")
+      .single();
+
+    setEnvoiEnCours(false);
+
+    if (error) {
+      console.error("Erreur d’envoi du message :", error);
+      Alert.alert("Impossible d’envoyer le message", error.message);
+      return;
+    }
 
     const nouveauMessage: Message = {
-      id: `${dateEnvoi.getTime()}`,
-      texte: messageNettoye,
-      heure: dateEnvoi.toLocaleTimeString("fr-FR", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      envoyeParMoi: true,
-      dateCreation: dateEnvoi.getTime(),
+      id: data.id,
+      texte: data.texte,
+      heure: formaterHeure(data.created_at),
+      envoyeParMoi: data.sender_role === "doctor",
+      dateCreation: new Date(data.created_at).getTime(),
     };
 
     setConversations((liste) =>
@@ -286,11 +353,26 @@ export default function MessagerieScreen() {
     setTexte("");
   };
 
-  if (!donneesChargees) {
+  if (chargementCompte || chargementPatients || !donneesChargees) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.loading}>
-          <Text style={styles.emptyMessage}>Chargement des conversations…</Text>
+          <ActivityIndicator color="#188B8B" />
+          <Text style={styles.emptyMessage}>
+            Chargement des conversations…
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!doctorId) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.loading}>
+          <Text style={styles.emptyMessage}>
+            Connectez-vous à un compte médecin pour accéder à la messagerie.
+          </Text>
         </View>
       </SafeAreaView>
     );
@@ -319,8 +401,12 @@ export default function MessagerieScreen() {
               </View>
 
               <View>
-                <Text style={styles.doctorName}>{patientSelectionne.nom}</Text>
-                <Text style={styles.specialty}>{patientSelectionne.info}</Text>
+                <Text style={styles.patientName}>
+                  {patientSelectionne.nom}
+                </Text>
+                <Text style={styles.specialty}>
+                  {patientSelectionne.info}
+                </Text>
               </View>
             </View>
           </View>
@@ -332,7 +418,7 @@ export default function MessagerieScreen() {
           >
             {patientSelectionne.messages.length === 0 ? (
               <Text style={styles.emptyMessage}>
-                Envoyez un premier message à ce patient.
+                Aucun message dans cette conversation.
               </Text>
             ) : (
               patientSelectionne.messages.map((message) => (
@@ -342,7 +428,7 @@ export default function MessagerieScreen() {
                     styles.messageRow,
                     message.envoyeParMoi
                       ? styles.myMessageRow
-                      : styles.doctorMessageRow,
+                      : styles.patientMessageRow,
                   ]}
                 >
                   <View
@@ -350,7 +436,7 @@ export default function MessagerieScreen() {
                       styles.messageBubble,
                       message.envoyeParMoi
                         ? styles.myMessageBubble
-                        : styles.doctorMessageBubble,
+                        : styles.patientMessageBubble,
                     ]}
                   >
                     <Text
@@ -390,13 +476,17 @@ export default function MessagerieScreen() {
             <TouchableOpacity
               style={[
                 styles.sendButton,
-                !texte.trim() && styles.sendButtonDisabled,
+                (!texte.trim() || envoiEnCours) && styles.sendButtonDisabled,
               ]}
-              onPress={envoyerMessage}
-              disabled={!texte.trim()}
+              onPress={() => void envoyerMessage()}
+              disabled={!texte.trim() || envoiEnCours}
               accessibilityLabel="Envoyer le message"
             >
-              <Text style={styles.sendButtonText}>➤</Text>
+              {envoiEnCours ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.sendButtonText}>➤</Text>
+              )}
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -405,7 +495,9 @@ export default function MessagerieScreen() {
           <View style={styles.listHeader}>
             <Text style={styles.eyebrow}>ESPACE MÉDECIN</Text>
             <Text style={styles.title}>Messagerie</Text>
-            <Text style={styles.subtitle}>Dr. Sophie Martin · Cardiologue</Text>
+            <Text style={styles.subtitle}>
+              Conversations associées à votre compte
+            </Text>
 
             <TextInput
               style={styles.searchInput}
@@ -418,6 +510,22 @@ export default function MessagerieScreen() {
           </View>
 
           <ScrollView contentContainerStyle={styles.listContent}>
+            {erreurPatients ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>
+                  Impossible de charger les patients : {erreurPatients}
+                </Text>
+              </View>
+            ) : null}
+
+            {erreurChargement ? (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>
+                  Impossible de charger les messages : {erreurChargement}
+                </Text>
+              </View>
+            ) : null}
+
             {terme.length > 0 && (
               <>
                 <Text style={styles.sectionTitle}>Patients</Text>
@@ -428,8 +536,8 @@ export default function MessagerieScreen() {
                   patientsFiltres.map((patient) => (
                     <TouchableOpacity
                       key={patient.id}
-                      style={styles.doctorCard}
-                      onPress={() => ouvrirConversation(patient)}
+                      style={styles.patientCard}
+                      onPress={() => void ouvrirConversation(patient)}
                     >
                       <View style={styles.avatar}>
                         <Text style={styles.avatarText}>
@@ -438,7 +546,7 @@ export default function MessagerieScreen() {
                       </View>
 
                       <View style={styles.conversationInfo}>
-                        <Text style={styles.doctorName}>{patient.nom}</Text>
+                        <Text style={styles.patientName}>{patient.nom}</Text>
                         <Text style={styles.specialty}>{patient.info}</Text>
                       </View>
 
@@ -454,6 +562,7 @@ export default function MessagerieScreen() {
             {conversationsFiltrees.length === 0 ? (
               <Text style={styles.emptyMessage}>
                 Aucune conversation pour le moment.
+                {"\n"}Recherchez un patient pour ouvrir une conversation.
               </Text>
             ) : (
               conversationsFiltrees.map((conversation) => {
@@ -461,82 +570,37 @@ export default function MessagerieScreen() {
                   conversation.messages[conversation.messages.length - 1];
 
                 return (
-                  <View key={conversation.id} style={styles.doctorCard}>
-                    <TouchableOpacity
-                      style={styles.conversationTouchable}
-                      onPress={() => ouvrirConversation(conversation)}
-                    >
-                      <View style={styles.avatar}>
-                        <Text style={styles.avatarText}>
-                          {obtenirInitiales(conversation.nom)}
-                        </Text>
-                      </View>
+                  <TouchableOpacity
+                    key={conversation.id}
+                    style={styles.patientCard}
+                    onPress={() =>
+                      setPatientSelectionneId(conversation.id)
+                    }
+                  >
+                    <View style={styles.avatar}>
+                      <Text style={styles.avatarText}>
+                        {obtenirInitiales(conversation.nom)}
+                      </Text>
+                    </View>
 
-                      <View style={styles.conversationInfo}>
-                        <Text style={styles.doctorName}>{conversation.nom}</Text>
-                        <Text style={styles.specialty}>{conversation.info}</Text>
-                        <Text style={styles.preview} numberOfLines={1}>
-                          {dernierMessage
-                            ? `${dernierMessage.envoyeParMoi ? "Vous : " : ""}${dernierMessage.texte}`
-                            : "Aucun message"}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
+                    <View style={styles.conversationInfo}>
+                      <Text style={styles.patientName}>
+                        {conversation.nom}
+                      </Text>
+                      <Text style={styles.specialty}>
+                        {conversation.info}
+                      </Text>
+                      <Text style={styles.preview} numberOfLines={1}>
+                        {dernierMessage
+                          ? `${dernierMessage.envoyeParMoi ? "Vous : " : ""}${dernierMessage.texte}`
+                          : "Aucun message"}
+                      </Text>
+                    </View>
 
-                    {doitRepondre(conversation) && (
-                      <View
-                        style={styles.unreadDot}
-                        accessibilityLabel="Une réponse est attendue"
-                      />
-                    )}
-
-                    <TouchableOpacity
-                      style={styles.deleteButton}
-                      onPress={() => supprimerConversation(conversation)}
-                      accessibilityLabel={`Supprimer la conversation avec ${conversation.nom}`}
-                    >
-                      <Text style={styles.deleteText}>🗑️</Text>
-                    </TouchableOpacity>
-                  </View>
+                    <Text style={styles.chevron}>›</Text>
+                  </TouchableOpacity>
                 );
               })
-            )}
-
-            <Text style={styles.sectionTitle}>Conversations supprimées</Text>
-
-            {conversationsSupprimees.length === 0 ? (
-              <Text style={styles.emptyMessage}>
-                Aucune conversation dans la corbeille.
-              </Text>
-            ) : (
-              conversationsSupprimees.map((conversation) => (
-                <View
-                  key={`deleted-${conversation.id}`}
-                  style={styles.doctorCard}
-                >
-                  <View style={styles.avatar}>
-                    <Text style={styles.avatarText}>
-                      {obtenirInitiales(conversation.nom)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.conversationInfo}>
-                    <Text style={styles.doctorName}>{conversation.nom}</Text>
-                    <Text style={styles.specialty}>{conversation.info}</Text>
-                    <Text style={styles.preview}>
-                      {conversation.messages.length} message(s)
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.restoreButton}
-                    onPress={() => restaurerConversation(conversation)}
-                    accessibilityLabel={`Restaurer la conversation avec ${conversation.nom}`}
-                  >
-                    <Text style={styles.restoreButtonText}>Restaurer</Text>
-                  </TouchableOpacity>
-                </View>
-              ))
             )}
           </ScrollView>
         </View>
@@ -546,9 +610,19 @@ export default function MessagerieScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: "#F4F8FB" },
-  flex: { flex: 1 },
-  loading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F4F8FB",
+  },
+  flex: {
+    flex: 1,
+  },
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
   listHeader: {
     padding: 22,
     backgroundColor: "#FFFFFF",
@@ -581,7 +655,9 @@ const styles = StyleSheet.create({
     color: "#17324D",
     fontSize: 14,
   },
-  listContent: { padding: 16 },
+  listContent: {
+    padding: 16,
+  },
   sectionTitle: {
     color: "#17324D",
     fontSize: 16,
@@ -589,7 +665,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 10,
   },
-  doctorCard: {
+  patientCard: {
     flexDirection: "row",
     alignItems: "center",
     padding: 13,
@@ -598,11 +674,6 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: "#E6EDF2",
-  },
-  conversationTouchable: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
   },
   avatar: {
     width: 46,
@@ -613,33 +684,37 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginRight: 12,
   },
-  avatarText: { fontSize: 16, fontWeight: "700", color: "#147D8C" },
-  conversationInfo: { flex: 1 },
-  doctorInfo: { flexDirection: "row", alignItems: "center" },
-  doctorName: { color: "#17324D", fontSize: 14, fontWeight: "700" },
-  specialty: { color: "#188B8B", fontSize: 13, marginTop: 3 },
-  preview: { color: "#718391", fontSize: 12, marginTop: 5 },
-  chevron: { color: "#8A9AA8", fontSize: 25, marginLeft: 8 },
-  unreadDot: {
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    backgroundColor: "#168BFF",
-    marginHorizontal: 10,
-  },
-  deleteButton: { padding: 8, marginLeft: 2 },
-  deleteText: { fontSize: 17 },
-  restoreButton: {
-    backgroundColor: "#E7F4F4",
-    paddingVertical: 9,
-    paddingHorizontal: 11,
-    borderRadius: 9,
-    marginLeft: 8,
-  },
-  restoreButtonText: {
-    color: "#147D8C",
-    fontSize: 12,
+  avatarText: {
+    fontSize: 16,
     fontWeight: "700",
+    color: "#147D8C",
+  },
+  conversationInfo: {
+    flex: 1,
+  },
+  doctorInfo: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  patientName: {
+    color: "#17324D",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  specialty: {
+    color: "#188B8B",
+    fontSize: 13,
+    marginTop: 3,
+  },
+  preview: {
+    color: "#718391",
+    fontSize: 12,
+    marginTop: 5,
+  },
+  chevron: {
+    color: "#8A9AA8",
+    fontSize: 25,
+    marginLeft: 8,
   },
   header: {
     padding: 16,
@@ -647,12 +722,29 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "#E5EDF2",
   },
-  backButton: { alignSelf: "flex-start", marginBottom: 14 },
-  backText: { color: "#188B8B", fontSize: 15, fontWeight: "600" },
-  messagesContent: { padding: 18, flexGrow: 1 },
-  messageRow: { width: "100%", marginBottom: 12 },
-  myMessageRow: { alignItems: "flex-end" },
-  doctorMessageRow: { alignItems: "flex-start" },
+  backButton: {
+    alignSelf: "flex-start",
+    marginBottom: 14,
+  },
+  backText: {
+    color: "#188B8B",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  messagesContent: {
+    padding: 18,
+    flexGrow: 1,
+  },
+  messageRow: {
+    width: "100%",
+    marginBottom: 12,
+  },
+  myMessageRow: {
+    alignItems: "flex-end",
+  },
+  patientMessageRow: {
+    alignItems: "flex-start",
+  },
   messageBubble: {
     maxWidth: "82%",
     paddingHorizontal: 14,
@@ -664,21 +756,29 @@ const styles = StyleSheet.create({
     backgroundColor: "#188B8B",
     borderBottomRightRadius: 5,
   },
-  doctorMessageBubble: {
+  patientMessageBubble: {
     backgroundColor: "#FFFFFF",
     borderBottomLeftRadius: 5,
     borderWidth: 1,
     borderColor: "#E6EDF2",
   },
-  messageText: { color: "#17324D", fontSize: 15, lineHeight: 21 },
-  myMessageText: { color: "#FFFFFF" },
+  messageText: {
+    color: "#17324D",
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  myMessageText: {
+    color: "#FFFFFF",
+  },
   messageTime: {
     color: "#8796A2",
     fontSize: 10,
     marginTop: 5,
     alignSelf: "flex-end",
   },
-  myMessageTime: { color: "#D5EEEE" },
+  myMessageTime: {
+    color: "#D5EEEE",
+  },
   inputContainer: {
     flexDirection: "row",
     alignItems: "flex-end",
@@ -708,11 +808,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  sendButtonDisabled: { backgroundColor: "#A9C9C9" },
-  sendButtonText: { color: "#FFFFFF", fontSize: 20, fontWeight: "700" },
+  sendButtonDisabled: {
+    backgroundColor: "#A9C9C9",
+  },
+  sendButtonText: {
+    color: "#FFFFFF",
+    fontSize: 20,
+    fontWeight: "700",
+  },
   emptyMessage: {
     color: "#718391",
     fontSize: 14,
     paddingVertical: 12,
+    lineHeight: 21,
+  },
+  errorBox: {
+    backgroundColor: "#FDECEA",
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  errorText: {
+    color: "#C0392B",
+    fontSize: 13,
   },
 });

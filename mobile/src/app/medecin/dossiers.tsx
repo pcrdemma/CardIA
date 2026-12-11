@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -86,6 +87,18 @@ function formaterDate(iso: string) {
 export default function DossierScreen() {
   const { patients, chargement, ajouterPatient, supprimerPatient } =
     usePatients();
+  const params = useLocalSearchParams<{ patientUserId?: string | string[] }>();
+  const patientUserId = Array.isArray(params.patientUserId)
+    ? params.patientUserId[0]
+    : params.patientUserId;
+  const router = useRouter();
+  const [alertePatient, setAlertePatient] = useState<{
+    nom: string;
+    bpm: number;
+    date: string;
+    consentement: boolean;
+  } | null>(null);
+  const [chargementAlerte, setChargementAlerte] = useState(false);
 
   const [documents, setDocuments] = useState<DocumentDossier[]>([]);
   const [documentsCharges, setDocumentsCharges] = useState(false);
@@ -144,6 +157,71 @@ export default function DossierScreen() {
   }, [chargerDocuments]);
 
   const patient = patients.find((p) => p.id === patientId);
+
+  // Un lien d’alerte transporte l’ID Supabase Auth, qui n’est pas le champ
+  // patients.id : aucune colonne de liaison patient_user_id n’existe dans Patient.
+  // On traite donc le deep-link comme une vue d’alerte, sans deviner une liaison dossier.
+  useEffect(() => {
+    let actif = true;
+    if (!patientUserId) {
+      setAlertePatient(null);
+      setChargementAlerte(false);
+      return () => { actif = false; };
+    }
+
+    setChargementAlerte(true);
+    setAlertePatient(null);
+    const chargerAlerte = async () => {
+      try {
+        const [{ data: auth }, { data: consentement, error: erreurConsentement }] =
+          await Promise.all([
+            supabase.auth.getUser(),
+            supabase.from("consentements").select("accorde")
+              .eq("patient_user_id", patientUserId)
+              .eq("type", "alertes_bpm").maybeSingle(),
+          ]);
+        if (erreurConsentement) throw erreurConsentement;
+        const { data: profil, error: erreurProfil } = await supabase
+          .from("profiles").select("full_name").eq("id", patientUserId).maybeSingle();
+        if (erreurProfil) throw erreurProfil;
+
+        let derniere: { bpm: number; created_at: string } | null = null;
+        if (consentement?.accorde && auth.user) {
+          const { data, error } = await supabase.from("alertes_bpm")
+            .select("bpm, created_at")
+            .eq("patient_user_id", patientUserId)
+            .eq("doctor_email", auth.user.email ?? "")
+            .order("created_at", { ascending: false }).limit(1).maybeSingle();
+          if (error) throw error;
+          derniere = data;
+        }
+        // Retrouve le dossier métier si le compte patient est effectivement lié.
+        // Le champ patient_user_id est lu ailleurs dans patient/index.tsx, mais ne
+        // figure pas dans le type Patient ni dans la requête du store médecin.
+        const { data: dossierLie, error: erreurDossier } = await supabase
+          .from("patients").select("id").eq("patient_user_id", patientUserId)
+          .eq("doctor_id", auth.user?.id ?? "").limit(1).maybeSingle();
+        if (erreurDossier) throw erreurDossier;
+        if (!actif) return;
+        if (dossierLie?.id && patients.some((p) => p.id === dossierLie.id)) {
+          setPatientId(dossierLie.id);
+        }
+        setAlertePatient({
+          nom: profil?.full_name?.trim() || "Patient",
+          bpm: Number(derniere?.bpm ?? 0),
+          date: derniere?.created_at ?? "",
+          consentement: consentement?.accorde === true,
+        });
+      } catch (error) {
+        console.error("Erreur de chargement du patient lié à l’alerte :", error);
+        if (actif) setErreur(error instanceof Error ? error.message : "Accès au patient impossible.");
+      } finally {
+        if (actif) setChargementAlerte(false);
+      }
+    };
+    void chargerAlerte();
+    return () => { actif = false; };
+  }, [patientUserId, patients]);
 
   const patientsFiltres = useMemo(() => {
     const terme = recherche.trim().toLowerCase();
@@ -295,6 +373,44 @@ export default function DossierScreen() {
       ]
     );
   };
+
+  if (patientUserId) {
+    return (
+      <SafeAreaView style={styles.safeArea} edges={["top"]}>
+        <View style={styles.deepLinkCard}>
+          <TouchableOpacity onPress={() => router.replace("/medecin/index" as never)}>
+            <Text style={styles.backText}>‹ Retour à l’accueil médecin</Text>
+          </TouchableOpacity>
+          <Text style={styles.eyebrow}>ALERTE CARDIAQUE</Text>
+          {chargementAlerte ? (
+            <Text style={styles.emptyMessage}>Chargement…</Text>
+          ) : alertePatient ? (
+            <>
+              <Text style={styles.title}>{alertePatient.nom}</Text>
+              {alertePatient.consentement && alertePatient.date ? (
+                <>
+                  <Text style={styles.deepLinkBpm}>{alertePatient.bpm} BPM</Text>
+                  <Text style={styles.subtitle}>{formaterDate(alertePatient.date)}</Text>
+                  <Text style={styles.deepLinkNote}>
+                    Consentement vérifié : consentements.type = « alertes_bpm », accorde = true.
+                  </Text>
+                </>
+              ) : (
+                <Text style={styles.deepLinkNote}>
+                  Aucune alerte ni donnée clinique affichée : le consentement « alertes_bpm » n’est pas accordé ou aucune alerte n’est disponible.
+                </Text>
+              )}
+              <Text style={styles.deepLinkNote}>
+                Le dépôt ne contient aucun consentement granulaire pour partager les blocs du dossier médical. Ces blocs ne sont donc pas montrés depuis ce lien.
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.emptyMessage}>Patient ou consentement inaccessible.</Text>
+          )}
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (chargement || !documentsCharges) {
     return (
@@ -548,7 +664,7 @@ export default function DossierScreen() {
           <Text style={styles.eyebrow}>ESPACE MÉDECIN</Text>
           <Text style={styles.title}>Dossiers</Text>
           <Text style={styles.subtitle}>
-            Dr. Sophie Martin · {patients.length} patient
+            {patients.length} patient
             {patients.length > 1 ? "s" : ""}
           </Text>
 
@@ -621,7 +737,7 @@ export default function DossierScreen() {
                 })}
               </View>
 
-              <Text style={styles.formLabel}>Motif du suivi cardiologique</Text>
+              <Text style={styles.formLabel}>Motif du suivi</Text>
               <TextInput
                 style={styles.formInput}
                 placeholder="Ex : Hypertension artérielle"
@@ -738,6 +854,9 @@ export default function DossierScreen() {
 }
 
 const styles = StyleSheet.create({
+  deepLinkCard: { flex: 1, padding: 24, justifyContent: "center", gap: 14, backgroundColor: "#FFFFFF" },
+  deepLinkBpm: { color: "#B72F2D", fontSize: 42, fontWeight: "800" },
+  deepLinkNote: { color: "#506273", fontSize: 14, lineHeight: 21, marginTop: 8 },
   safeArea: { flex: 1, backgroundColor: "#F4F8FB" },
   flex: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },

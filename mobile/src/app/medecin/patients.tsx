@@ -63,7 +63,9 @@ export default function PatientsScreen() {
   const [fStatut, setFStatut] = useState<Statut>("stable");
 
   const nbAlertes = patients.filter((p) => p.statut === "alerte").length;
-  const nbSurveiller = patients.filter((p) => p.statut === "surveiller").length;
+  const nbSurveiller = patients.filter(
+    (p) => p.statut === "surveiller"
+  ).length;
 
   const patientsFiltres = useMemo(() => {
     const terme = recherche.trim().toLowerCase();
@@ -72,7 +74,10 @@ export default function PatientsScreen() {
       const correspondRecherche =
         terme.length === 0 ||
         `${patient.nom} ${patient.pathologie}`.toLowerCase().includes(terme);
-      const correspondFiltre = filtre === "tous" || patient.statut === filtre;
+
+      const correspondFiltre =
+        filtre === "tous" || patient.statut === filtre;
+
       return correspondRecherche && correspondFiltre;
     });
   }, [patients, recherche, filtre]);
@@ -105,6 +110,7 @@ export default function PatientsScreen() {
     };
 
     const ok = await ajouterPatient(donnees);
+
     if (ok) {
       reinitialiserFormulaire();
     } else {
@@ -123,6 +129,7 @@ export default function PatientsScreen() {
           style: "destructive",
           onPress: async () => {
             const ok = await supprimerPatient(patient.id);
+
             if (!ok) {
               Alert.alert("Erreur", "Impossible de supprimer le patient.");
             } else {
@@ -153,19 +160,21 @@ export default function PatientsScreen() {
         <View style={styles.listHeader}>
           <Text style={styles.eyebrow}>ESPACE MÉDECIN</Text>
           <Text style={styles.title}>Patients</Text>
-          <Text style={styles.subtitle}>Dr. Sophie Martin · Cardiologue</Text>
+          <Text style={styles.subtitle}>Patients associés à votre compte</Text>
 
           <View style={styles.summaryRow}>
             <View style={styles.summaryBox}>
               <Text style={styles.summaryValue}>{patients.length}</Text>
               <Text style={styles.summaryLabel}>Patients</Text>
             </View>
+
             <View style={[styles.summaryBox, styles.summaryAlert]}>
               <Text style={[styles.summaryValue, { color: "#C0392B" }]}>
                 {nbAlertes}
               </Text>
               <Text style={styles.summaryLabel}>En alerte</Text>
             </View>
+
             <View style={[styles.summaryBox, styles.summaryWatch]}>
               <Text style={[styles.summaryValue, { color: "#B9770E" }]}>
                 {nbSurveiller}
@@ -176,7 +185,7 @@ export default function PatientsScreen() {
 
           <TextInput
             style={styles.searchInput}
-            placeholder="Rechercher un patient ou une pathologie"
+            placeholder="Rechercher un patient ou un motif"
             placeholderTextColor="#8A9AA8"
             value={recherche}
             onChangeText={setRecherche}
@@ -190,6 +199,7 @@ export default function PatientsScreen() {
           >
             {FILTRES.map((item) => {
               const actif = filtre === item.id;
+
               return (
                 <TouchableOpacity
                   key={item.id}
@@ -225,7 +235,7 @@ export default function PatientsScreen() {
               <Text style={styles.formLabel}>Nom complet</Text>
               <TextInput
                 style={styles.formInput}
-                placeholder="Ex : Claire Dubois"
+                placeholder="Saisir le nom"
                 placeholderTextColor="#8A9AA8"
                 value={fNom}
                 onChangeText={setFNom}
@@ -235,7 +245,7 @@ export default function PatientsScreen() {
               <Text style={styles.formLabel}>Âge</Text>
               <TextInput
                 style={styles.formInput}
-                placeholder="Ex : 58"
+                placeholder="Saisir l’âge"
                 placeholderTextColor="#8A9AA8"
                 value={fAge}
                 onChangeText={setFAge}
@@ -247,10 +257,14 @@ export default function PatientsScreen() {
               <View style={styles.choiceRow}>
                 {(["F", "H"] as const).map((valeur) => {
                   const actif = fSexe === valeur;
+
                   return (
                     <TouchableOpacity
                       key={valeur}
-                      style={[styles.choiceChip, actif && styles.choiceChipActive]}
+                      style={[
+                        styles.choiceChip,
+                        actif && styles.choiceChipActive,
+                      ]}
                       onPress={() => setFSexe(valeur)}
                     >
                       <Text
@@ -266,10 +280,10 @@ export default function PatientsScreen() {
                 })}
               </View>
 
-              <Text style={styles.formLabel}>Motif du suivi cardiologique</Text>
+              <Text style={styles.formLabel}>Motif du suivi</Text>
               <TextInput
                 style={styles.formInput}
-                placeholder="Ex : Hypertension artérielle"
+                placeholder="Saisir le motif du suivi"
                 placeholderTextColor="#8A9AA8"
                 value={fPathologie}
                 onChangeText={setFPathologie}
@@ -281,6 +295,7 @@ export default function PatientsScreen() {
                 {(Object.keys(STATUT_CONFIG) as Statut[]).map((valeur) => {
                   const actif = fStatut === valeur;
                   const config = STATUT_CONFIG[valeur];
+
                   return (
                     <TouchableOpacity
                       key={valeur}
@@ -313,6 +328,7 @@ export default function PatientsScreen() {
                 >
                   <Text style={styles.actionSecondaryText}>Annuler</Text>
                 </TouchableOpacity>
+
                 <TouchableOpacity
                   style={[
                     styles.actionPrimary,
@@ -385,12 +401,14 @@ export default function PatientsScreen() {
                           {patient.fc != null ? `${patient.fc} bpm` : "—"}
                         </Text>
                       </View>
+
                       <View style={styles.vital}>
                         <Text style={styles.vitalLabel}>Tension</Text>
                         <Text style={styles.vitalValue}>
                           {patient.tension ?? "—"}
                         </Text>
                       </View>
+
                       <View style={styles.vital}>
                         <Text style={styles.vitalLabel}>SpO₂</Text>
                         <Text style={styles.vitalValue}>
@@ -401,7 +419,8 @@ export default function PatientsScreen() {
 
                     <View style={styles.rdvRow}>
                       <Text style={styles.rdvText}>
-                        📅 Prochain RDV : {patient.prochain_rdv ?? "à planifier"}
+                        📅 Prochain RDV :{" "}
+                        {patient.prochain_rdv ?? "à planifier"}
                       </Text>
                       <Text style={styles.chevron}>{ouvert ? "˄" : "˅"}</Text>
                     </View>
@@ -411,19 +430,21 @@ export default function PatientsScreen() {
                     <View style={styles.details}>
                       {patient.note ? (
                         <View style={styles.noteBox}>
-                          <Text style={styles.noteText}>⚠️ {patient.note}</Text>
+                          <Text style={styles.noteText}>
+                            ⚠️ {patient.note}
+                          </Text>
                         </View>
                       ) : null}
 
                       <Text style={styles.detailTitle}>Antécédents</Text>
                       <Text style={styles.detailText}>
-                        {patient.antecedents.length > 0
+                        {patient.antecedents?.length
                           ? patient.antecedents.join(" · ")
                           : "Non renseignés"}
                       </Text>
 
                       <Text style={styles.detailTitle}>Traitement en cours</Text>
-                      {patient.traitement.length > 0 ? (
+                      {patient.traitement?.length ? (
                         patient.traitement.map((ligne) => (
                           <Text key={ligne} style={styles.detailText}>
                             • {ligne}
@@ -454,6 +475,7 @@ export default function PatientsScreen() {
                             💬 Message
                           </Text>
                         </TouchableOpacity>
+
                         <TouchableOpacity
                           style={[styles.actionSecondary, styles.actionGap]}
                           onPress={() => router.push("/medecin/dossiers")}
@@ -462,6 +484,7 @@ export default function PatientsScreen() {
                             📁 Dossier
                           </Text>
                         </TouchableOpacity>
+
                         <TouchableOpacity
                           style={styles.actionDanger}
                           onPress={() => confirmerSuppression(patient)}
@@ -482,9 +505,18 @@ export default function PatientsScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: "#F4F8FB" },
-  flex: { flex: 1 },
-  loading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  safeArea: {
+    flex: 1,
+    backgroundColor: "#F4F8FB",
+  },
+  flex: {
+    flex: 1,
+  },
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   listHeader: {
     padding: 22,
     paddingBottom: 14,
@@ -510,7 +542,10 @@ const styles = StyleSheet.create({
     marginTop: 4,
     marginBottom: 16,
   },
-  summaryRow: { flexDirection: "row", marginBottom: 14 },
+  summaryRow: {
+    flexDirection: "row",
+    marginBottom: 14,
+  },
   summaryBox: {
     flex: 1,
     paddingVertical: 10,
@@ -519,10 +554,23 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginRight: 8,
   },
-  summaryAlert: { backgroundColor: "#FDECEA" },
-  summaryWatch: { backgroundColor: "#FEF5E7", marginRight: 0 },
-  summaryValue: { color: "#188B8B", fontSize: 22, fontWeight: "700" },
-  summaryLabel: { color: "#718391", fontSize: 11, marginTop: 2 },
+  summaryAlert: {
+    backgroundColor: "#FDECEA",
+  },
+  summaryWatch: {
+    backgroundColor: "#FEF5E7",
+    marginRight: 0,
+  },
+  summaryValue: {
+    color: "#188B8B",
+    fontSize: 22,
+    fontWeight: "700",
+  },
+  summaryLabel: {
+    color: "#718391",
+    fontSize: 11,
+    marginTop: 2,
+  },
   searchInput: {
     height: 46,
     backgroundColor: "#F4F8FB",
@@ -531,7 +579,9 @@ const styles = StyleSheet.create({
     color: "#17324D",
     fontSize: 14,
   },
-  filtersRow: { paddingTop: 12 },
+  filtersRow: {
+    paddingTop: 12,
+  },
   filterChip: {
     paddingVertical: 7,
     paddingHorizontal: 14,
@@ -541,17 +591,31 @@ const styles = StyleSheet.create({
     borderColor: "#E6EDF2",
     marginRight: 8,
   },
-  filterChipActive: { backgroundColor: "#188B8B", borderColor: "#188B8B" },
-  filterText: { color: "#17324D", fontSize: 13, fontWeight: "600" },
-  filterTextActive: { color: "#FFFFFF" },
-  listContent: { padding: 16 },
+  filterChipActive: {
+    backgroundColor: "#188B8B",
+    borderColor: "#188B8B",
+  },
+  filterText: {
+    color: "#17324D",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  filterTextActive: {
+    color: "#FFFFFF",
+  },
+  listContent: {
+    padding: 16,
+  },
   errorBox: {
     backgroundColor: "#FDECEA",
     borderRadius: 12,
     padding: 12,
     marginBottom: 12,
   },
-  errorText: { color: "#C0392B", fontSize: 13 },
+  errorText: {
+    color: "#C0392B",
+    fontSize: 13,
+  },
   addButton: {
     paddingVertical: 13,
     borderRadius: 14,
@@ -559,7 +623,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 14,
   },
-  addButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  addButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
   formCard: {
     padding: 16,
     marginBottom: 14,
@@ -589,7 +657,10 @@ const styles = StyleSheet.create({
     color: "#17324D",
     fontSize: 14,
   },
-  choiceRow: { flexDirection: "row", flexWrap: "wrap" },
+  choiceRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
   choiceChip: {
     paddingVertical: 7,
     paddingHorizontal: 14,
@@ -600,9 +671,18 @@ const styles = StyleSheet.create({
     marginRight: 8,
     marginBottom: 8,
   },
-  choiceChipActive: { backgroundColor: "#E7F4F4", borderColor: "#188B8B" },
-  choiceText: { color: "#718391", fontSize: 13, fontWeight: "600" },
-  choiceTextActive: { color: "#147D8C" },
+  choiceChipActive: {
+    backgroundColor: "#E7F4F4",
+    borderColor: "#188B8B",
+  },
+  choiceText: {
+    color: "#718391",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  choiceTextActive: {
+    color: "#147D8C",
+  },
   card: {
     padding: 14,
     marginBottom: 12,
@@ -611,7 +691,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E6EDF2",
   },
-  cardTop: { flexDirection: "row", alignItems: "center" },
+  cardTop: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
   avatar: {
     width: 46,
     height: 46,
@@ -621,12 +704,33 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginRight: 12,
   },
-  avatarText: { fontSize: 16, fontWeight: "700", color: "#147D8C" },
-  cardInfo: { flex: 1 },
-  patientName: { color: "#17324D", fontSize: 15, fontWeight: "700" },
-  patientMeta: { color: "#718391", fontSize: 12, marginTop: 3 },
-  badge: { paddingVertical: 4, paddingHorizontal: 10, borderRadius: 10 },
-  badgeText: { fontSize: 11, fontWeight: "700" },
+  avatarText: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#147D8C",
+  },
+  cardInfo: {
+    flex: 1,
+  },
+  patientName: {
+    color: "#17324D",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  patientMeta: {
+    color: "#718391",
+    fontSize: 12,
+    marginTop: 3,
+  },
+  badge: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
   pathologie: {
     color: "#188B8B",
     fontSize: 14,
@@ -640,8 +744,15 @@ const styles = StyleSheet.create({
     backgroundColor: "#F4F8FB",
     borderRadius: 12,
   },
-  vital: { flex: 1, alignItems: "center" },
-  vitalLabel: { color: "#8A9AA8", fontSize: 11, fontWeight: "600" },
+  vital: {
+    flex: 1,
+    alignItems: "center",
+  },
+  vitalLabel: {
+    color: "#8A9AA8",
+    fontSize: 11,
+    fontWeight: "600",
+  },
   vitalValue: {
     color: "#17324D",
     fontSize: 14,
@@ -654,8 +765,14 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginTop: 12,
   },
-  rdvText: { color: "#718391", fontSize: 12 },
-  chevron: { color: "#8A9AA8", fontSize: 16 },
+  rdvText: {
+    color: "#718391",
+    fontSize: 12,
+  },
+  chevron: {
+    color: "#8A9AA8",
+    fontSize: 16,
+  },
   details: {
     marginTop: 12,
     paddingTop: 12,
@@ -668,7 +785,11 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 10,
   },
-  noteText: { color: "#B9770E", fontSize: 13, lineHeight: 18 },
+  noteText: {
+    color: "#B9770E",
+    fontSize: 13,
+    lineHeight: 18,
+  },
   detailTitle: {
     color: "#17324D",
     fontSize: 13,
@@ -676,8 +797,15 @@ const styles = StyleSheet.create({
     marginTop: 10,
     marginBottom: 4,
   },
-  detailText: { color: "#718391", fontSize: 13, lineHeight: 19 },
-  actionsRow: { flexDirection: "row", marginTop: 16 },
+  detailText: {
+    color: "#718391",
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  actionsRow: {
+    flexDirection: "row",
+    marginTop: 16,
+  },
   actionPrimary: {
     flex: 1,
     paddingVertical: 11,
@@ -686,8 +814,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginRight: 8,
   },
-  actionPrimaryRight: { marginRight: 0, marginLeft: 8 },
-  actionPrimaryText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
+  actionPrimaryRight: {
+    marginRight: 0,
+    marginLeft: 8,
+  },
+  actionPrimaryText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
   actionSecondary: {
     flex: 1,
     paddingVertical: 11,
@@ -695,9 +830,17 @@ const styles = StyleSheet.create({
     backgroundColor: "#E7F4F4",
     alignItems: "center",
   },
-  actionGap: { marginRight: 8 },
-  actionSecondaryText: { color: "#147D8C", fontSize: 13, fontWeight: "700" },
-  actionDisabled: { backgroundColor: "#A9C9C9" },
+  actionGap: {
+    marginRight: 8,
+  },
+  actionSecondaryText: {
+    color: "#147D8C",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  actionDisabled: {
+    backgroundColor: "#A9C9C9",
+  },
   actionDanger: {
     paddingVertical: 11,
     paddingHorizontal: 16,
@@ -705,6 +848,12 @@ const styles = StyleSheet.create({
     backgroundColor: "#FDECEA",
     alignItems: "center",
   },
-  actionDangerText: { fontSize: 15 },
-  emptyMessage: { color: "#718391", fontSize: 14, paddingVertical: 12 },
+  actionDangerText: {
+    fontSize: 15,
+  },
+  emptyMessage: {
+    color: "#718391",
+    fontSize: 14,
+    paddingVertical: 12,
+  },
 });

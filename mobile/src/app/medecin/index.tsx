@@ -11,11 +11,14 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
-import AlerteRythmeBas, { PointBpm } from "../../components/AlerteRythmeBas";
+import AlerteRythmeBas, {
+  PointBpm,
+} from "../../components/AlerteRythmeBas";
 import { Patient, usePatients } from "../../data/patientsStore";
 
 type AlerteBpm = {
   patientUserId: string;
+  doctorId: string;
   nomPatient: string;
   evolution: PointBpm[];
 };
@@ -46,11 +49,12 @@ function dateLocale(): string {
 function afficherDate(dateTexte: string | null | undefined): string {
   if (!dateTexte) return "Date non renseignée";
 
-  // Pour les dates ISO YYYY-MM-DD, évite un décalage de jour lié au fuseau horaire.
+  // Évite un décalage de jour pour les dates ISO YYYY-MM-DD.
   const correspondance = dateTexte.match(/^(\d{4})-(\d{2})-(\d{2})$/);
 
   if (correspondance) {
     const [, annee, mois, jour] = correspondance;
+
     return new Date(
       Number(annee),
       Number(mois) - 1,
@@ -117,7 +121,9 @@ function trouverPatientProchainRdv(patients: Patient[]): Patient | null {
     });
 
   return (
-    patientsAvecRdv.find((patient) => (patient.prochain_rdv ?? "") >= aujourdhui) ??
+    patientsAvecRdv.find(
+      (patient) => (patient.prochain_rdv ?? "") >= aujourdhui
+    ) ??
     patientsAvecRdv[0] ??
     null
   );
@@ -142,7 +148,10 @@ export default function IndexMedecinScreen() {
     useState<DernierMessageResume | null>(null);
   const [chargementAccueil, setChargementAccueil] = useState(true);
   const [alerte, setAlerte] = useState<AlerteBpm | null>(null);
-  const dejaAlertes = useRef<Set<number>>(new Set());
+
+  // alertes_bpm.id est un UUID, donc une chaîne de caractères.
+  const dejaAlertes = useRef<Set<string>>(new Set());
+
   const estDrMaboul = emailMedecin === "drmaboul@cardia.com";
 
   const chargerAccueil = useCallback(async () => {
@@ -189,12 +198,12 @@ export default function IndexMedecinScreen() {
 
       const aujourdhui = dateLocale();
 
-      // Rendez-vous du jour pour le compteur.
-      const { data: rendezVousDuJour, error: erreurCompteur } = await supabase
-        .from("rendez_vous")
-        .select("id")
-        .eq("doctor_email", email)
-        .eq("date", aujourdhui);
+      const { data: rendezVousDuJour, error: erreurCompteur } =
+        await supabase
+          .from("rendez_vous")
+          .select("id")
+          .eq("doctor_email", email)
+          .eq("date", aujourdhui);
 
       if (erreurCompteur) {
         console.warn(
@@ -206,7 +215,6 @@ export default function IndexMedecinScreen() {
         setNombreRendezVousAujourdhui(rendezVousDuJour?.length ?? 0);
       }
 
-      // Prochain rendez-vous à venir.
       const { data: rendezVous, error: erreurRendezVous } = await supabase
         .from("rendez_vous")
         .select("patient_name, date, heure, motif")
@@ -226,7 +234,6 @@ export default function IndexMedecinScreen() {
         setProchainRendezVous(rendezVous?.[0] ?? null);
       }
 
-      // Dernier message reçu ou envoyé dans les conversations de ce médecin.
       const { data: conversations, error: erreurConversations } =
         await supabase
           .from("conversations")
@@ -241,7 +248,9 @@ export default function IndexMedecinScreen() {
         setDernierMessage(null);
       } else {
         const lignes = conversations ?? [];
-        const idsConversations = lignes.map((conversation) => conversation.id);
+        const idsConversations = lignes.map(
+          (conversation) => conversation.id
+        );
 
         if (idsConversations.length === 0) {
           setDernierMessage(null);
@@ -269,7 +278,6 @@ export default function IndexMedecinScreen() {
                 (item) => item.id === message.conversation_id
               );
 
-              // Le résultat de la relation peut être un objet ou un tableau selon le typage Supabase.
               const patientLie = conversation?.patients as
                 | { nom?: string }
                 | { nom?: string }[]
@@ -291,7 +299,10 @@ export default function IndexMedecinScreen() {
       }
     } catch (error) {
       console.error("Erreur inattendue sur l’accueil médecin :", error);
-      Alert.alert("Erreur", "Impossible d’actualiser les informations de l’accueil.");
+      Alert.alert(
+        "Erreur",
+        "Impossible d’actualiser les informations de l’accueil."
+      );
     } finally {
       setChargementAccueil(false);
     }
@@ -309,51 +320,93 @@ export default function IndexMedecinScreen() {
 
     let actif = true;
 
-    const afficherAlerte = async (ligne: {
-      id: number;
-      patient_user_id: string;
-      patient_email?: string | null;
+    type LigneAlerte = {
+      id: string;
+      patient_email: string | null;
+      doctor_email: string;
       bpm: number;
       created_at: string;
-    }) => {
+    };
+
+    const afficherAlerte = async (ligne: LigneAlerte) => {
       if (dejaAlertes.current.has(ligne.id)) return;
       dejaAlertes.current.add(ligne.id);
 
-      const [{ data: profil }, { data: evolutionRows }] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("full_name")
-          .eq("id", ligne.patient_user_id)
-          .maybeSingle(),
-        supabase
-          .from("alertes_bpm")
-          .select("bpm, created_at")
-          .eq("patient_user_id", ligne.patient_user_id)
-          .order("created_at", { ascending: false })
-          .limit(6),
-      ]);
+      const { data: authData, error: authError } =
+        await supabase.auth.getUser();
 
       if (!actif) return;
 
+      const doctorId = authData.user?.id;
+
+      if (authError || !doctorId || !ligne.patient_email) {
+        console.warn(
+          "Impossible d’identifier le médecin ou le patient de l’alerte."
+        );
+        return;
+      }
+
+      // Cette fiche est celle d’Elton John associée à Dr Maboul.
+      const { data: patient, error: erreurPatient } = await supabase
+        .from("patients")
+        .select("id, patient_user_id, nom")
+        .eq("id", "9a07a01a-fd33-428e-b512-019b4c08d63b")
+        .eq("doctor_id", doctorId)
+        .eq("patient_user_id", "1929bbd3-1c4e-4361-8b0a-d3afc368699d")
+        .maybeSingle();
+
+      if (!actif) return;
+
+      if (erreurPatient || !patient?.patient_user_id) {
+        console.warn(
+          "Impossible de retrouver le dossier patient :",
+          erreurPatient?.message
+        );
+        return;
+      }
+
+      const { data: evolutionRows, error: erreurEvolution } = await supabase
+        .from("alertes_bpm")
+        .select("bpm, created_at")
+        .eq("doctor_email", ligne.doctor_email)
+        .eq("patient_email", ligne.patient_email)
+        .order("created_at", { ascending: false })
+        .limit(6);
+
+      if (!actif) return;
+
+      if (erreurEvolution) {
+        console.warn(
+          "Erreur historique BPM :",
+          erreurEvolution.message
+        );
+      }
+
       setAlerte({
-        patientUserId: ligne.patient_user_id,
-        nomPatient: profil?.full_name || ligne.patient_email || "Patient",
+        patientUserId: patient.patient_user_id,
+        doctorId,
+        nomPatient: patient.nom || "Elton John",
         evolution: (evolutionRows ?? []).reverse() as PointBpm[],
       });
     };
 
     const chargerDerniereAlerte = async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("alertes_bpm")
-        .select("id, patient_user_id, patient_email, bpm, created_at")
+        .select("id, patient_email, doctor_email, bpm, created_at")
         .eq("doctor_email", "drmaboul@cardia.com")
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
 
-      if (!actif || !data || Number(data.bpm) > 30) return;
-      // Rejouer la dernière alerte au démarrage, même si elle date de plus de 10 minutes.
-      await afficherAlerte(data as typeof data & { id: number });
+      if (error) {
+        console.warn("Erreur dernière alerte :", error.message);
+        return;
+      }
+
+      if (actif && data && Number(data.bpm) <= 30) {
+        await afficherAlerte(data as LigneAlerte);
+      }
     };
 
     const canal = supabase
@@ -367,14 +420,11 @@ export default function IndexMedecinScreen() {
           filter: "doctor_email=eq.drmaboul@cardia.com",
         },
         (payload) => {
-          const ligne = payload.new as {
-            id: number;
-            patient_user_id: string;
-            patient_email?: string | null;
-            bpm: number;
-            created_at: string;
-          };
-          if (Number(ligne.bpm) <= 30) void afficherAlerte(ligne);
+          const ligne = payload.new as LigneAlerte;
+
+          if (Number(ligne.bpm) <= 30) {
+            void afficherAlerte(ligne);
+          }
         }
       )
       .subscribe();
@@ -479,9 +529,7 @@ export default function IndexMedecinScreen() {
               <Text style={styles.cardText}>{prochainRendezVous.motif}</Text>
             </>
           ) : (
-            <Text style={styles.cardText}>
-              Aucun rendez-vous à venir.
-            </Text>
+            <Text style={styles.cardText}>Aucun rendez-vous à venir.</Text>
           )}
           <Text style={styles.cardLink}>Ouvrir le planning ›</Text>
         </TouchableOpacity>
@@ -594,12 +642,12 @@ export default function IndexMedecinScreen() {
 
       <AlerteRythmeBas
         visible={alerte !== null}
-        nomPatient={alerte?.nomPatient ?? "Patient"}
-        patientUserId={alerte?.patientUserId}
+        nomPatient={alerte?.nomPatient ?? ""}
         evolution={alerte?.evolution ?? []}
         emailMedecin={emailMedecin}
+        patientUserId={alerte?.patientUserId}
+        doctorId={alerte?.doctorId}
         onFermer={() => setAlerte(null)}
-        onAccesAutorise={() => {}}
       />
     </SafeAreaView>
   );

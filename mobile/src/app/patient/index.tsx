@@ -15,6 +15,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Calendar } from "react-native-calendars";
 import Svg, { Circle, Line, Path } from "react-native-svg";
 import { supabase } from "../../lib/supabase";
+import { lireConsentementAlertes } from "../../lib/consentement";
 
 type Periode = "Matin" | "Après-midi";
 
@@ -387,7 +388,13 @@ export default function IndexPatientScreen() {
         );
         return;
       }
-
+      
+      try {
+        if ((await lireConsentementAlertes()) !== "accorde") return;
+      } catch {
+        return;
+      }
+      
       const { error } = await supabase.from("alertes_bpm").insert({
         patient_user_id: user.id,
         patient_email: user.email,

@@ -16,6 +16,7 @@ import CountryPicker, {
   CountryCode,
 } from "react-native-country-picker-modal";
 import { supabase } from "../../lib/supabase";
+import CarteConsentement from "../../components/CarteConsentement";
 
 type Profil = {
   full_name: string | null;
@@ -215,6 +216,8 @@ export default function ProfilScreen() {
             <Text style={styles.buttonText}>Modifier mes informations</Text>
           </TouchableOpacity>
         </View>
+
+        <CarteConsentement />
 
         {/* Changement de mot de passe en dessous */}
         <View style={styles.card}>
